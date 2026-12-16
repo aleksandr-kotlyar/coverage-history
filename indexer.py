@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 from datetime import datetime, timezone
 
+import history
+
 GOLDEN_WARNING = "\033[38;5;179m"
 RESET_COLOR = "\033[0m"
 
@@ -21,7 +23,6 @@ TARGET_REQUIRED_FIELDS = ("app", "name", "job_name")
 # Optional target fields: where the producer job left the HTML report and the summary file.
 TARGET_OPTIONAL_FIELDS = ("html_dir", "summary_file")
 PATH_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
-PIPELINE_ID_RE = re.compile(r"^[0-9]+$")
 SHORT_SHA_RE = re.compile(r"^[0-9A-Za-z]+$")
 
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
@@ -200,38 +201,8 @@ def build_models(unit: str, reports_dir: Path, manifests_dir: Path, public_dir: 
 
     save_manifest(manifest, valid)
 
-    by_branch = {}
-    for r in valid:
-        by_branch.setdefault(r["branch"], []).append(r)
-
-    latest_rows = []
-    history_by_branch = {}
-    for branch, arr in by_branch.items():
-        history = annotate_history(arr)
-        history_by_branch[branch] = history
-        latest_rows.append(history[0])
-
-    latest_rows.sort(key=lambda x: (x.get("coverage") is None, -(x.get("coverage") or 0.0), x.get("branch", "")))
-    return latest_rows, history_by_branch
-
-
-def pipeline_order(record: dict) -> int:
-    value = str(record.get("pipeline_id", ""))
-    return int(value) if PIPELINE_ID_RE.match(value) else -1
-
-
-def annotate_history(rows):
-    # Newest run first; every row reports the coverage of the previous run and the diff.
-    ordered = sorted(rows, key=pipeline_order, reverse=True)
-    history = []
-    for i, row in enumerate(ordered):
-        current = dict(row)
-        prev_cov = ordered[i + 1].get("coverage") if i + 1 < len(ordered) else None
-        cov = current.get("coverage")
-        current["prev"] = prev_cov
-        current["diff"] = None if cov is None or prev_cov is None else cov - prev_cov
-        history.append(current)
-    return history
+    histories = dict(history.branch_histories(valid))
+    return history.latest_runs(histories.items()), histories
 
 
 def fmt_cov(v):
@@ -244,15 +215,17 @@ def fmt_diff(v):
     return f"{'+' if v >= 0 else ''}{v:.2f}%"
 
 
+def fmt_default_run(row):
+    pipeline_id = row.get("pipeline_id")
+    return f"{fmt_cov(row.get('coverage'))} (#{pipeline_id})" if pipeline_id else "N/A"
+
+
 def render_unit_page(unit_name: str, nav_targets, rows, default_branch: str):
-    master_latest = next((r for r in rows if r.get("branch") == default_branch), None)
-    master_cov = master_latest.get("coverage") if master_latest else None
-    master_pipeline_id = master_latest.get("pipeline_id") if master_latest else None
+    default, comparisons = history.compare_with_default(rows, default_branch)
+    default_cell = fmt_default_run(default)
     lines = []
-    for r in rows:
+    for r, vs_default in comparisons:
         branch_slug = slugify(r["branch"])
-        vs_master = None if r.get("coverage") is None or master_cov is None else r["coverage"] - master_cov
-        master_cell = f"{fmt_cov(master_cov)} (#{master_pipeline_id})" if master_pipeline_id else "N/A"
         lines.append(
             "<tr>"
             f"<td><a href='./branches/{branch_slug}/index.html'>{r['branch']}</a></td>"
@@ -263,8 +236,8 @@ def render_unit_page(unit_name: str, nav_targets, rows, default_branch: str):
             f"<td>{fmt_cov(r['coverage'])}</td>"
             f"<td>{fmt_cov(r['prev'])}</td>"
             f"<td>{fmt_diff(r['diff'])}</td>"
-            f"<td>{master_cell}</td>"
-            f"<td>{fmt_diff(vs_master)}</td>"
+            f"<td>{default_cell}</td>"
+            f"<td>{fmt_diff(vs_default)}</td>"
             "</tr>"
         )
 
@@ -465,15 +438,11 @@ def render_table_page(title: str, nav_links, intro: str, table_id: str, header: 
 
 
 def render_service_page(name: str, rows, default_branch: str) -> str:
-    default_latest = next((r for r in rows if r.get("branch") == default_branch), None)
-    default_cov = default_latest.get("coverage") if default_latest else None
-    default_pipeline_id = default_latest.get("pipeline_id") if default_latest else None
+    default, comparisons = history.compare_with_default(rows, default_branch)
+    default_cell = fmt_default_run(default)
     lines = []
-    for r in rows:
+    for r, vs_default in comparisons:
         key = r["branch_key"]
-        cov = r.get("coverage")
-        vs_default = None if cov is None or default_cov is None else cov - default_cov
-        default_cell = f"{fmt_cov(default_cov)} (#{default_pipeline_id})" if default_pipeline_id else "N/A"
         lines.append(
             "<tr>"
             + link_cell(f"branches/{key}/index.html", r["branch"])
@@ -482,7 +451,7 @@ def render_service_page(name: str, rows, default_branch: str) -> str:
             + text_cell(f"#{r['pipeline_id']}")
             + link_cell(f"branches/{key}/latest/index.html", "latest")
             + link_cell(f"branches/{key}/runs/{r['run_key']}/index.html", "run page")
-            + text_cell(fmt_cov(cov))
+            + text_cell(fmt_cov(r.get("coverage")))
             + text_cell(fmt_cov(r.get("prev")))
             + text_cell(fmt_diff(r.get("diff")))
             + text_cell(default_cell)
@@ -577,7 +546,7 @@ def run_s3_layout(coverage_targets):
     target = coverage_targets[0]
     context = read_s3_context()
     ci = read_ci_context()
-    if not PIPELINE_ID_RE.match(ci["pipeline_id"]):
+    if not history.PIPELINE_ID_RE.match(ci["pipeline_id"]):
         fail("CI_PIPELINE_ID must be a numeric pipeline id for the s3 layout")
     if not SHORT_SHA_RE.match(ci["short"]):
         fail("CI_COMMIT_SHORT_SHA or CI_COMMIT_SHA is required for the s3 layout")
@@ -608,17 +577,17 @@ def run_s3_layout(coverage_targets):
     write_json(public / "manifests" / "runs" / f"{run_key}.json", record)
 
     state = context["state_dir"]
-    previous = [
+    runs = [
         r for r in load_previous_runs(state)
         if r["run_key"] != run_key
         and r.get("project") == context["project"]
         and r.get("service") == context["service"]
     ]
+    runs.append(record)
 
-    # The branch page lists every known run of the branch, whatever pipeline published them.
-    branch_runs = [r for r in previous if r["branch"] == ci["branch"]] + [record]
-    branch_history = annotate_history(branch_runs)
-    newer = [r for r in branch_history if pipeline_order(r) > pipeline_order(record)]
+    # The branch page follows the raw name, even if an older run used another storage key.
+    branch_history = history.annotate_history(r for r in runs if r["branch"] == ci["branch"])
+    newest = branch_history[0]
     (public / "branches" / key / "index.html").write_text(
         render_branch_page(target["name"], ci["branch"], branch_history), encoding="utf-8"
     )
@@ -636,17 +605,9 @@ def run_s3_layout(coverage_targets):
     )
 
     # Everything below is derived from all known runs and rewritten on every publish.
-    by_branch = {}
-    for r in previous:
-        by_branch.setdefault(record_branch_key(r), []).append(r)
-    by_branch.setdefault(key, []).append(record)
-    latest_rows = []
-    branches = []
-    for runs in by_branch.values():
-        latest = annotate_history(runs)[0]
-        latest_rows.append(latest)
-        branches.append(dict(strip_diff(latest), latest_run_key=latest["run_key"]))
-    latest_rows.sort(key=lambda x: (x.get("coverage") is None, -(x.get("coverage") or 0.0), x.get("branch", "")))
+    histories = history.branch_histories(runs, key=record_branch_key)
+    latest_rows = history.latest_runs(histories)
+    branches = [dict(strip_diff(row), latest_run_key=row["run_key"]) for row in latest_rows]
     branches.sort(key=lambda x: x.get("branch", ""))
     (public / "index.html").write_text(
         render_service_page(target["name"], latest_rows, ci["default_branch"]), encoding="utf-8"
@@ -663,7 +624,7 @@ def run_s3_layout(coverage_targets):
     )
 
     # Last writer wins for latest/, unless a newer run of the same branch is already published.
-    update_latest = not newer
+    update_latest = history.pipeline_order(record) >= history.pipeline_order(newest)
     latest_dir = public / "branches" / key / "latest"
     shutil.rmtree(latest_dir, ignore_errors=True)
     if update_latest:
@@ -686,8 +647,8 @@ def run_s3_layout(coverage_targets):
     # The job log names the pages by their storage keys, relative to the bucket: no address
     # of the storage or of the report server is printed.
     print(f"Coverage publish: branch '{ci['branch']}' is stored under branch key {key}, run key {run_key}")
-    if newer:
-        print(f"Coverage publish: latest/ not updated, newer run already published: {newer[0]['run_key']}")
+    if not update_latest:
+        print(f"Coverage publish: latest/ not updated, newer run already published: {newest['run_key']}")
     for local, remote in plan:
         print(f"Coverage publish: {public}/{local} -> {remote}")
     print(f"Coverage report page:  {record['run_page_path']}")

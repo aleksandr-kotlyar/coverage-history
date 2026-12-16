@@ -34,12 +34,16 @@ flowchart TD
     CI["CI job · HTML report and line coverage"] --> Index
     Cache["Pages cache · reports and manifests"] -->|Pages| Index
     Runs["Run metadata downloaded from S3"] -->|S3| Index
-    Index["indexer.py · Group runs by branch"] --> History["Calculate coverage changes"]
-    History --> Render["Render dashboard and history pages"]
+    Index["indexer.py · Load reports and run metadata"] --> History["history.py · Group runs by branch and calculate coverage changes"]
+    History --> Render["indexer.py · Render dashboard and history pages"]
     Assets["assets/ · CSS and JavaScript"] --> Render
     Render -->|Pages| Public["public/"] --> Pages["GitLab Pages"]
     Render -->|S3| Plan["Local files and upload plan"] --> Publish["publish_s3.sh"] --> Bucket["S3 bucket"]
 ```
+
+Both layouts use [history.py](history.py) to order runs by numeric pipeline ID.
+`Prev` and `Diff` compare consecutive runs on the same branch. The dashboard also compares
+each branch's latest coverage with the latest run on the default branch.
 
 The indexer embeds the styles and table sorting script in the generated HTML.
 Each dashboard page works on its own, without a separate asset upload or a frontend build.
@@ -140,7 +144,7 @@ A missing HTML report, a summary without `lines XX%` or more than one target fai
 ### Publishing with the CI template
 
 `templates/s3-publish.gitlab-ci.yml` defines the hidden job `.coverage_publish_s3`.
-It uses `CI_JOB_TOKEN` to download `indexer.py`, the files in `assets/` and
+It uses `CI_JOB_TOKEN` to download `indexer.py`, `history.py`, the files in `assets/` and
 `scripts/publish_s3.sh` from the same GitLab ref. The script reads AWS credentials from
 the `COVERAGE_S3CFG` file variable, downloads earlier run metadata, runs the indexer
 and uploads the files listed in the plan with `s5cmd cp`. It never deletes objects.
@@ -195,7 +199,7 @@ Variables of the project (CI/CD settings) and of the job:
 
 ## Local Run
 
-Keep the [assets directory](assets/) next to [indexer.py](indexer.py) if you copy the
+Keep [history.py](history.py) and the [assets directory](assets/) next to [indexer.py](indexer.py) if you copy the
 generator into another project. Run it from the directory containing your CI artifacts.
 
 ```bash
