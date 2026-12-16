@@ -1,12 +1,13 @@
 """Build the Pages site from CI reports and the persistent Pages cache."""
 
 import json
+import os
 import shutil
 from pathlib import Path
 
 import history
 import render
-from inputs import parse_lines_percent, slugify, target_html_dir, target_summary_file
+from inputs import fail, parse_lines_percent, slugify, target_html_dir, target_summary_file
 
 
 def load_manifest(path: Path):
@@ -26,9 +27,10 @@ def update_with_current_run(target: dict, ci: dict, reports_dir: Path, manifests
     unit = target["app"]
     branch = ci["branch"]
     pipeline_id = ci["pipeline_id"]
-    project_url = ci["project_url"]
     src = target_html_dir(target)
     if not (src / "index.html").exists():
+        if os.environ.get("COVERAGE_REQUIRE_REPORT") == "true":
+            fail(f"HTML coverage report not found: {src / 'index.html'}")
         return
 
     slug = slugify(branch)
@@ -48,8 +50,8 @@ def update_with_current_run(target: dict, ci: dict, reports_dir: Path, manifests
             "commit": ci["commit"],
             "short": ci["short"],
             "pipeline_id": pipeline_id,
-            "pipeline_url": f"{project_url}/-/pipelines/{pipeline_id}",
-            "commit_url": f"{project_url}/-/commit/{ci['commit']}",
+            "pipeline_url": ci["pipeline_url"],
+            "commit_url": ci["commit_url"],
             "created_at": ci["created_at"],
             "coverage": cov,
             "report_dir": f"{unit}/{slug}/{pipeline_id}",
@@ -96,7 +98,7 @@ def run(coverage_targets, ci):
     cache_dir = Path(".pages-cache")
     reports_dir = cache_dir / "reports"
     manifests_dir = cache_dir / "manifests"
-    public_dir = Path("public")
+    public_dir = Path(os.environ.get("COVERAGE_PUBLIC_DIR", "public"))
 
     for p in [reports_dir, manifests_dir, *[public_dir / t["app"] for t in coverage_targets]]:
         p.mkdir(parents=True, exist_ok=True)

@@ -1,6 +1,6 @@
 # Coverage History
 
-**Track line coverage by branch on GitLab Pages or S3.** Keep the HTML reports your CI
+**Track line coverage by branch on GitLab Pages, GitHub Pages or S3.** Keep the HTML reports your CI
 jobs already produce, compare each branch with the default branch, and open any saved
 run from one static dashboard. No database or application server required.
 
@@ -19,9 +19,9 @@ On the branch page, **Latest report** always opens the newest report.
 | --- | --- | --- |
 | [GitLab Pages](#gitlab-pages) | GitLab CI/CD job | Available. Keep multiple targets in one site. |
 | [S3 or MinIO](#s3-with-gitlab-cicd) | [GitLab CI/CD template](templates/s3-publish.gitlab-ci.yml) | Available. Tested with GitLab CI and MinIO. |
-| S3 | GitLab CI/CD component | In development |
-| S3 | GitHub Action | In development |
-| GitHub Pages | GitHub Actions | Planned |
+| [S3 or MinIO](#coverage-s3) | [GitLab CI/CD component](templates/coverage-s3.yml) | Tested with GitLab CI and MinIO. |
+| [S3 or MinIO](#s3-with-github-actions) | [GitHub Action](actions/s3/action.yml) | Preview |
+| [GitHub Pages](#github-pages) | [GitHub Action](actions/pages/action.yml) | Preview |
 
 ## Try it locally
 
@@ -63,15 +63,16 @@ pipeline finishes later. The local demo has no CI links, so pipeline IDs appear 
 
 ## Connect your coverage job
 
-Both GitLab examples use the `deploy` stage and assume a job named `unit` saves two
-artifacts. Limit access to the published site if the reports include private source code.
+The examples assume a job named `unit` produces two artifacts. In GitHub Actions,
+generate or download them into the workspace before running the action.
+Limit access to the published site if the reports include private source code.
 
 | Artifact | Default path for `unit` | Override per target |
 | --- | --- | --- |
 | HTML report and its assets | `build/coverage_html_unit/index.html` | `html_dir` points to the directory |
 | Text file containing a line like `lines 84.32%` | `build/coverage-summary_unit.txt` | `summary_file` points to the file |
 
-Set `COVERAGE_TARGETS` to a JSON array. Each target needs an `app` (Pages directory),
+Set `COVERAGE_TARGETS` (or the `targets` input) to a JSON array. Each target needs an `app` (Pages directory),
 a display `name` and a `job_name` (used in the default paths).
 
 ```json
@@ -83,6 +84,73 @@ a display `name` and a `job_name` (used in the default paths).
 The indexer skips invalid targets with a warning and fails if none are valid.
 Pages accepts multiple targets. S3 requires exactly one valid target, an HTML report
 and a readable line percentage.
+
+## GitHub Actions
+
+Use a Linux runner with Python 3. Replace `YOUR_SHA` with a commit of this repository
+containing the actions. On pull requests the actions use the source branch and head SHA.
+On pushes they use the ref name and push SHA. Reruns keep the same workflow run ID.
+
+### GitHub Pages
+
+Choose **GitHub Actions** as the [Pages publishing source](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
+Add this job under `jobs` after a job that uploads the contents of `build/` as the `unit` artifact.
+The action uploads a `github-pages` artifact by default. Only `deploy: 'true'` also
+deploys it. For an artifact-only preview, omit the deployment permissions and environment.
+
+```yaml
+publish-pages:
+  needs: unit
+  runs-on: ubuntu-latest
+  if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+  concurrency: coverage-pages
+  permissions:
+    contents: read
+    pages: write
+    id-token: write
+  environment:
+    name: github-pages
+    url: ${{ steps.coverage.outputs.page-url }}
+  steps:
+    - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      with:
+        name: unit
+        path: build
+    - id: coverage
+      uses: aleksandr-kotlyar/coverage-history/actions/pages@YOUR_SHA
+      with:
+        targets: '[{"app":"shop","name":"Checkout","job_name":"unit"}]'
+        deploy: 'true'
+```
+
+The action caches `.pages-cache/` between runs. Use a distinct `cache-key` for each
+dashboard. [GitHub cache scope](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache)
+keeps PR updates out of the default branch's cache. Use S3 for shared history across
+trusted branches or if cache eviction would lose important reports.
+
+### S3 with GitHub Actions
+
+Run this step in a **trusted** job with `s5cmd` on `PATH` and the report in the
+workspace. Set job-level `concurrency: coverage-s3-unit` for all writers to this
+service. Store each credential as a [separate secret](https://docs.github.com/en/actions/reference/security/secure-use).
+Use a hostname without the scheme for `S3_HOST`. Never pass storage credentials to
+untrusted pull requests.
+
+```yaml
+- uses: aleksandr-kotlyar/coverage-history/actions/s3@YOUR_SHA
+  with:
+    service: unit
+    targets: '[{"app":"shop","name":"Checkout","job_name":"unit"}]'
+    bucket: ${{ secrets.COVERAGE_BUCKET }}
+    s3cfg: |
+      host_base = ${{ secrets.S3_HOST }}
+      access_key = ${{ secrets.S3_ACCESS_KEY }}
+      secret_key = ${{ secrets.S3_SECRET_KEY }}
+```
+
+The dashboard defaults to `coverage/<owner>/<repository>/unit/index.html`. Override
+`prefix` or `project` to choose another path. Both S3 integrations use the same
+[publisher](scripts/publish_s3.sh) and s3cfg format.
 
 ## GitLab Pages
 
@@ -121,6 +189,31 @@ Keep both `.pages-cache/manifests/` and `.pages-cache/reports/`. The indexer dro
 entries whose reports are missing. A [resource group](https://docs.gitlab.com/ci/resource_groups/)
 serializes writes, but clearing the cache still loses history. Choose S3 if the history
 must survive cache eviction.
+
+## Components
+
+### coverage-s3
+
+On [GitLab 18.7+](https://docs.gitlab.com/ci/components/#use-component-context-in-components),
+mirror this repository and use the component directly by commit SHA. Set up the
+[bucket, s3cfg file, image and job token](#s3-with-gitlab-cicd) as described below.
+Use the mirror's numeric project ID for `indexer-project`. The component downloads
+its Python modules and publisher at the exact SHA selected by the include.
+
+```yaml
+include:
+  - component: $CI_SERVER_FQDN/your-group/coverage-history/coverage-s3@YOUR_SHA
+    inputs:
+      indexer-project: "12345"
+      image: $COVERAGE_PUBLISH_IMAGE
+      coverage-job: unit
+      service: unit
+      targets: '[{"app":"shop","name":"Checkout","job_name":"unit"}]'
+```
+
+This creates `coverage-s3-unit` in the `deploy` stage for the default branch. The
+component fails the pipeline on publication errors. Use a different `service` for each
+include. Optional inputs are `stage`, `prefix` and a GitLab `rules` array.
 
 ## S3 with GitLab CI/CD
 

@@ -1,0 +1,40 @@
+spec:
+  component: [sha]
+  inputs:
+    indexer-project:
+      description: Numeric project ID or URL-encoded path of the project hosting this component.
+    image:
+      description: Job image containing sh, curl, python3 and s5cmd.
+    coverage-job:
+      description: Job producing the HTML report and line coverage summary.
+    service:
+      description: Service directory and unique job suffix.
+    targets:
+      description: JSON array containing one coverage target.
+    stage:
+      default: deploy
+    prefix:
+      default: coverage
+    rules:
+      type: array
+      default:
+        - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+---
+include:
+  - local: /templates/s3-publish.gitlab-ci.yml
+
+"coverage-s3-$[[ inputs.service ]]":
+  extends: .coverage_publish_s3
+  stage: $[[ inputs.stage ]]
+  image: $[[ inputs.image ]]
+  needs:
+    - job: $[[ inputs.coverage-job ]]
+      artifacts: true
+  rules: $[[ inputs.rules ]]
+  allow_failure: false
+  variables:
+    COVERAGE_INDEXER_PROJECT: $[[ inputs.indexer-project ]]
+    COVERAGE_INDEXER_REF: $[[ component.sha ]]
+    COVERAGE_SERVICE: $[[ inputs.service ]]
+    COVERAGE_S3_PREFIX: $[[ inputs.prefix ]]
+    COVERAGE_TARGETS: $[[ inputs.targets ]]

@@ -20,6 +20,7 @@ with mock.patch.object(sys, "path", [str(REPO_ROOT), *sys.path]):
     import s3
 
 INDEXER = REPO_ROOT / "indexer.py"
+GITHUB_SCRIPT = REPO_ROOT / "scripts" / "github.sh"
 PUBLISH_SCRIPT = REPO_ROOT / "scripts" / "publish_s3.sh"
 TEMPLATE = REPO_ROOT / "templates" / "s3-publish.gitlab-ci.yml"
 
@@ -166,6 +167,23 @@ def s3_env(**overrides):
     return env
 
 
+def github_env(workspace, layout):
+    return {
+        "GITHUB_ACTION_PATH": str(REPO_ROOT / "actions" / layout),
+        "GITHUB_OUTPUT": str(workspace / "outputs"),
+        "RUNNER_TEMP": str(workspace),
+        "GITHUB_SERVER_URL": "https://github.example",
+        "GITHUB_REPOSITORY": "team/shop",
+        "GITHUB_RUN_ID": PIPELINE_ID,
+        "GITHUB_REF_NAME": "42/merge",
+        "GITHUB_HEAD_REF": "feature/express",
+        "CI_COMMIT_SHA": SHA,
+        "CI_DEFAULT_BRANCH": "main",
+        "COVERAGE_LAYOUT": layout,
+        "COVERAGE_TARGETS": json.dumps([S3_TARGET]),
+    }
+
+
 def write_report(workspace, lines="84.32%"):
     html_dir = workspace / S3_TARGET["html_dir"]
     html_dir.mkdir(parents=True)
@@ -303,6 +321,40 @@ class CoverageTargetsTest(unittest.TestCase):
 
 
 class PagesLayoutTest(WorkspaceTestCase):
+    def test_github_pages_uses_the_pr_branch_and_github_links(self):
+        """A PR preview links to the source commit and workflow run.
+
+        Steps
+        1. Build a site with a merge ref and a source branch.
+        Expected result: the isolated site uses the source branch and GitHub URLs.
+        """
+        workspace = make_workspace(self.base, "job")
+        env = {**clean_env(), **github_env(workspace, "pages")}
+        result = subprocess.run(["sh", GITHUB_SCRIPT], cwd=workspace, env=env, capture_output=True, text=True)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        site = Path((workspace / "outputs").read_text().strip().split("=", 1)[1])
+        self.assertNotEqual(site, workspace / "public")
+        summary = (site / S3_TARGET["app"] / "index.html").read_text()
+        self.assertIn("feature/express", summary)
+        self.assertNotIn("42/merge", summary)
+        self.assertIn(f"https://github.example/team/shop/commit/{SHA}", summary)
+        self.assertIn(f"https://github.example/team/shop/actions/runs/{PIPELINE_ID}", summary)
+
+    def test_github_pages_stops_before_upload_if_a_report_is_missing(self):
+        """A missing report must not replace the site with an empty dashboard.
+
+        Steps
+        1. Run the Pages adapter in a workspace without reports.
+        Expected result: generation fails and the action emits no site path.
+        """
+        env = {**clean_env(), **github_env(self.base, "pages")}
+        result = subprocess.run(["sh", GITHUB_SCRIPT], cwd=self.base, env=env, capture_output=True, text=True)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("HTML coverage report not found", result.stderr)
+        self.assertFalse((self.base / "outputs").exists())
+
     def write_pages_fixture(self):
         workspace = self.base / "pages"
         html_a = workspace / "build" / "coverage_html_unit_tests_a"
@@ -843,6 +895,23 @@ class S3LayoutTest(WorkspaceTestCase):
 
 
 class PublishScriptTest(WorkspaceTestCase):
+    def test_github_s3_removes_credentials_even_when_upload_fails(self):
+        """The GitHub adapter limits the s3cfg file to the lifetime of the publisher.
+
+        Steps
+        1. Run the adapter against a storage stub that rejects the listing.
+        Expected result: the job fails without exposing or retaining the credentials.
+        """
+        env = self.publish_env(S3CFG_CONTENT=self.S3CFG, S5CMD_STUB_FAIL_LS="1")
+        env.update(github_env(self.workspace, "s3"))
+        result = subprocess.run(["sh", GITHUB_SCRIPT], cwd=self.workspace, env=env, capture_output=True, text=True)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cannot list", result.stderr)
+        self.assertNotIn(LEAK, result.stdout + result.stderr)
+        self.assertNotIn("abc=def/ghi=", result.stdout + result.stderr)
+        self.assertEqual(list(self.workspace.glob("coverage-s3cfg.*")), [])
+
     S5CMD_FLAGS = f"--endpoint-url https://{STORAGE_HOST}"
     RUNS_URL = f"s3://{BUCKET}/{SERVICE_ROOT}/manifests/runs"
     PLAN_LINE = "Coverage publish: upload plan is written to "
