@@ -599,7 +599,15 @@ class S3LayoutTest(WorkspaceTestCase):
         latest = (newer / "public" / "branches" / BRANCH_KEY / "latest" / "index.html").read_text(encoding="utf-8")
         self.assertIn('content="0; url=../runs/482992-a1b2c3d4/html/index.html"', latest)
         service_page = (newer / "public" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("<td>86.14%</td><td>84.32%</td><td>+1.82%</td>", service_page)
+        self.assertIn(
+            f"href='branches/{BRANCH_KEY}/runs/482992-{SHORT_SHA}/html/index.html'>86.14%</a></td>"
+            "<td>84.32%</td><td>+1.82%</td>", service_page,
+        )
+        history = (newer / "public" / "branches" / BRANCH_KEY / "index.html").read_text(encoding="utf-8")
+        for pipeline, coverage in ((PIPELINE_ID, "84.32%"), ("482992", "86.14%")):
+            key = f"{pipeline}-{SHORT_SHA}"
+            self.assertIn(f"href='runs/{key}/index.html'>#{pipeline}</a>", history)
+            self.assertIn(f"href='runs/{key}/html/index.html'>{coverage}</a>", history)
 
     def test_runs_of_other_branches_stay_in_the_service_manifest(self):
         """The service index keeps branches published by other pipelines.
@@ -639,10 +647,16 @@ class S3LayoutTest(WorkspaceTestCase):
         branch_page = (public / "branches" / BRANCH_KEY / "index.html").read_text(encoding="utf-8")
         run_page = (public / "branches" / BRANCH_KEY / "runs" / RUN_KEY / "index.html").read_text(encoding="utf-8")
 
-        self.assertIn(f"href='branches/{BRANCH_KEY}/index.html'", service_page)
-        self.assertIn(f"href='branches/{BRANCH_KEY}/latest/index.html'", service_page)
-        self.assertIn(f"href='branches/{BRANCH_KEY}/runs/{RUN_KEY}/index.html'", service_page)
-        self.assertIn(f"href='runs/{RUN_KEY}/index.html'", branch_page)
+        self.assertIn(f"href='branches/{BRANCH_KEY}/index.html'>{BRANCH}</a>", service_page)
+        self.assertIn(f"href='branches/{BRANCH_KEY}/runs/{RUN_KEY}/index.html'>#{PIPELINE_ID}</a>", service_page)
+        self.assertIn(f"href='branches/{BRANCH_KEY}/runs/{RUN_KEY}/html/index.html'>84.32%</a>", service_page)
+        self.assertNotIn("/latest/", service_page)
+        self.assertNotIn("<th>Latest</th>", service_page)
+        for page in (service_page, branch_page):
+            self.assertNotIn("<th>Report</th>", page)
+            self.assertNotIn(">run page</a>", page)
+        self.assertIn('href="latest/index.html">Latest report</a>', branch_page)
+        self.assertIn(f"href='runs/{RUN_KEY}/index.html'>#{PIPELINE_ID}</a>", branch_page)
         self.assertIn('href="../../index.html"', branch_page)
         self.assertIn('href="html/index.html"', run_page)
         self.assertIn('href="../../index.html"', run_page)
@@ -710,7 +724,8 @@ class S3LayoutTest(WorkspaceTestCase):
         self.assertNotIn(LEAK, service_manifest)
         self.assertNotIn(LEAK, plan)
         self.assertNotIn(LEAK, log)
-        self.assertIn(f"<td>{SHORT_SHA}</td><td>#{PIPELINE_ID}</td>", service_page)
+        self.assertIn(f"<td>{SHORT_SHA}</td>", service_page)
+        self.assertIn(f"href='branches/{BRANCH_KEY}/runs/{RUN_KEY}/index.html'>#{PIPELINE_ID}</a>", service_page)
         self.assertIn(f"<th>Pipeline</th><td>#{PIPELINE_ID}</td>", run_page)
         self.assertIn(f"Coverage report page:  {SERVICE_ROOT}/branches/{BRANCH_KEY}/runs/{RUN_KEY}/index.html", log)
         self.assertIn(f"Coverage service page: {SERVICE_ROOT}/index.html", log)

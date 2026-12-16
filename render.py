@@ -153,23 +153,27 @@ def render_table_page(title: str, nav_links, intro: str, table_id: str, header: 
 </body></html>"""
 
 
+def s3_run_cells(row, run_dir: str) -> str:
+    return (
+        text_cell(row.get("created_at", "N/A"))
+        + text_cell(row["commit_short_sha"])
+        + link_cell(f"{run_dir}/index.html", f"#{row['pipeline_id']}")
+        + link_cell(f"{run_dir}/html/index.html", fmt_cov(row.get("coverage")))
+        + text_cell(fmt_cov(row.get("prev")))
+        + text_cell(fmt_diff(row.get("diff")))
+    )
+
+
 def s3_summary(name: str, rows, default_branch: str) -> str:
     default, comparisons = history.compare_with_default(rows, default_branch)
     default_cell = fmt_default_run(default)
     lines = []
     for r, vs_default in comparisons:
-        key = r["branch_key"]
+        branch_dir = f"branches/{r['branch_key']}"
         lines.append(
             "<tr>"
-            + link_cell(f"branches/{key}/index.html", r["branch"])
-            + text_cell(r.get("created_at", "N/A"))
-            + text_cell(r["commit_short_sha"])
-            + text_cell(f"#{r['pipeline_id']}")
-            + link_cell(f"branches/{key}/latest/index.html", "latest")
-            + link_cell(f"branches/{key}/runs/{r['run_key']}/index.html", "run page")
-            + text_cell(fmt_cov(r.get("coverage")))
-            + text_cell(fmt_cov(r.get("prev")))
-            + text_cell(fmt_diff(r.get("diff")))
+            + link_cell(f"{branch_dir}/index.html", r["branch"])
+            + s3_run_cells(r, f"{branch_dir}/runs/{r['run_key']}")
             + text_cell(default_cell)
             + text_cell(fmt_diff(vs_default))
             + "</tr>"
@@ -177,15 +181,15 @@ def s3_summary(name: str, rows, default_branch: str) -> str:
     header = (
         '<th class="sortable" data-sort-type="string">Branch</th>'
         '<th class="sortable" data-sort-type="date">Run Date</th>'
-        "<th>Commit</th><th>Pipeline</th><th>Latest</th><th>Report</th>"
+        "<th>Commit</th><th>Pipeline</th>"
         "<th>Coverage</th><th>Prev</th><th>Diff</th>"
         f"<th>{html.escape(default_branch)}</th><th>Vs {html.escape(default_branch)}</th>"
     )
-    body = "".join(lines) if lines else '<tr><td colspan="11">No reports found.</td></tr>'
+    body = "".join(lines) if lines else '<tr><td colspan="9">No reports found.</td></tr>'
     return render_table_page(
         f"{name} Coverage",
         [],
-        "Latest coverage report per branch. Paths use branch keys, raw branch names are kept in manifests.",
+        "Latest pipeline per branch. Select a branch for its history, a pipeline for details, or a percentage for the coverage report.",
         "summary-table",
         header,
         body,
@@ -193,28 +197,16 @@ def s3_summary(name: str, rows, default_branch: str) -> str:
 
 
 def s3_branch(name: str, branch: str, rows) -> str:
-    lines = []
-    for r in rows:
-        lines.append(
-            "<tr>"
-            + text_cell(r.get("created_at", "N/A"))
-            + text_cell(r["commit_short_sha"])
-            + text_cell(f"#{r['pipeline_id']}")
-            + link_cell(f"runs/{r['run_key']}/index.html", "run page")
-            + text_cell(fmt_cov(r.get("coverage")))
-            + text_cell(fmt_cov(r.get("prev")))
-            + text_cell(fmt_diff(r.get("diff")))
-            + "</tr>"
-        )
+    lines = ["<tr>" + s3_run_cells(r, f"runs/{r['run_key']}") + "</tr>" for r in rows]
     header = (
         '<th class="sortable" data-sort-type="date">Run Date</th>'
-        "<th>Commit</th><th>Pipeline</th><th>Report</th><th>Coverage</th><th>Prev</th><th>Diff</th>"
+        "<th>Commit</th><th>Pipeline</th><th>Coverage</th><th>Prev</th><th>Diff</th>"
     )
-    body = "".join(lines) if lines else '<tr><td colspan="7">No runs found.</td></tr>'
+    body = "".join(lines) if lines else '<tr><td colspan="6">No runs found.</td></tr>'
     return render_table_page(
         f"{name} Branch History: {branch}",
-        [("Back to Summary", "../../index.html")],
-        f"All published runs of branch <code>{html.escape(branch)}</code>.",
+        [("Back to Summary", "../../index.html"), ("Latest report", "latest/index.html")],
+        "Select a pipeline for details or its coverage percentage for the HTML report.",
         "history-table",
         header,
         body,
