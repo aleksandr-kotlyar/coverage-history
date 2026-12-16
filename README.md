@@ -1,26 +1,21 @@
-# Coverage Pages Indexer
+# Coverage History
 
-`coverage-indexer` builds static coverage dashboards from CI artifacts and publishes them as simple HTML pages.
+**Track code coverage over time. Host it yourself.**
 
-It is designed for multi-target setups (for example, multiple test jobs/components), keeps branch history, and provides fast visibility into coverage trends.
+See how coverage changed since the last run, compare a feature branch with the default branch, and open the original HTML report for any recorded run.
 
-## Business Value
+Coverage History turns reports from your existing CI jobs into a single static dashboard. No database or backend required.
 
-- Faster release confidence: teams can see coverage health per branch in one place.
-- Clear regression signals: `Prev/Diff` and `Vs default branch` make drops visible immediately.
-- Better collaboration: PM/QA/engineering can use one shared, linkable dashboard.
-- Low operational overhead: static pages are easy to host and cheap to maintain.
+## Hosting and integrations
 
-## Engineering Value
+| Hosting | Integration | Status |
+| --- | --- | --- |
+| GitLab Pages | GitLab CI/CD | Available — publish the generated `public/` directory from your Pages job |
+| S3 | GitLab CI/CD Component | In development |
+| S3 | GitHub Action | In development |
+| GitHub Pages | GitHub Actions | Planned |
 
-- Works with 1..N coverage targets from a single config input.
-- Stores historical runs per branch and generates dedicated branch history pages.
-- Keeps generation logic deterministic and artifact-based (no database required).
-- Handles partial misconfiguration safely:
-  - invalid targets are skipped with warnings,
-  - pipeline fails only if no valid targets remain.
-
-## What It Generates
+## What's in the dashboard?
 
 - Home page: links to all configured coverage targets.
 - Target summary page (`/{app}/index.html`):
@@ -88,23 +83,20 @@ Output folders:
 - `public/` (static pages to publish)
 - `.pages-cache/` (manifests + copied reports)
 
-## State Persistence Note
+## Keeping history across runs
 
-This project intentionally focuses on indexing/rendering logic and does not enforce a single shared-state architecture.
+Save and restore both `.pages-cache/manifests/` and `.pages-cache/reports/` between runs.
+The indexer removes entries from the manifest when it cannot find the corresponding report's `index.html`.
 
-What this means in practice:
-
-- History can be visible from manifests while some HTML report links may be unavailable, depending on how adopters persist `reports/`.
-- Under concurrent pipelines, cache-only persistence can produce partial visibility due to synchronization/race behavior.
-
-Adopters are expected to choose their own persistence strategy based on reliability, cost, and platform constraints.
+If concurrent pipelines share a cache, one pipeline can overwrite another's updates.
+Serialize updates to the shared history to avoid losing runs.
 
 ## Docker
 
 Build:
 
 ```bash
-docker build -t coverage-indexer .
+docker build -t coverage-history .
 ```
 
 Run:
@@ -113,14 +105,14 @@ Run:
 docker run --rm \
   -e COVERAGE_TARGETS='[{"app":"app-a","name":"APP A","job_name":"unit_tests_a"}]' \
   -v "$PWD:/work" \
-  coverage-indexer
+  coverage-history
 ```
 
 ## Repository Notes
 
-- Main script: [`indexer.py`](https://github.com/aleksandr-kotlyar/coverage-indexer/blob/master/indexer.py)
-- Container entrypoint: [`Dockerfile`](https://github.com/aleksandr-kotlyar/coverage-indexer/blob/master/Dockerfile)
-- GitLab include example: [`.gitlab-ci-cov.yaml`](https://github.com/aleksandr-kotlyar/coverage-indexer/blob/master/.gitlab-ci-cov.yaml)
+- [Dashboard generator](indexer.py)
+- [Dockerfile](Dockerfile)
+- [GitLab CI job for building and pushing the Docker image](.gitlab-ci-cov.yaml)
 
 ## Consulting
 
