@@ -70,6 +70,17 @@ def record_branch_key(record: dict) -> str:
     return record.get("branch_key") or branch_key(record["branch"])
 
 
+def pipeline_base_url(pipeline_id: str) -> str:
+    # Rebuild links for this project's history from the publishing job only.
+    # Never copy URLs from old manifests or publish credentials and query strings.
+    url = os.environ.get("CI_PIPELINE_URL", "")
+    match = re.fullmatch(
+        r"(https?://[\w.-]+(?::[0-9]+)?/[\w./%-]+/(?:-/pipelines|actions/runs)/)"
+        + re.escape(pipeline_id) + "/?", url,
+    )
+    return match.group(1) if match else ""
+
+
 def strip_diff(record: dict) -> dict:
     # Derived manifests get neither the diff helpers nor URLs that metadata of earlier runs
     # may still carry: the storage keeps relative paths only.
@@ -147,12 +158,13 @@ def run(coverage_targets, ci):
         and r.get("service") == context["service"]
     ]
     runs.append(record)
+    pipeline_base = pipeline_base_url(ci["pipeline_id"])
 
     # The branch page follows the raw name, even if an older run used another storage key.
     branch_history = history.annotate_history(r for r in runs if r["branch"] == ci["branch"])
     newest = branch_history[0]
     (public / "branches" / key / "index.html").write_text(
-        render.s3_branch(target["name"], ci["branch"], branch_history), encoding="utf-8"
+        render.s3_branch(target["name"], ci["branch"], branch_history, pipeline_base), encoding="utf-8"
     )
     write_json(
         public / "manifests" / "branches" / f"{key}.json",
@@ -173,7 +185,7 @@ def run(coverage_targets, ci):
     branches = [dict(strip_diff(row), latest_run_key=row["run_key"]) for row in latest_rows]
     branches.sort(key=lambda x: x.get("branch", ""))
     (public / "index.html").write_text(
-        render.s3_summary(target["name"], latest_rows, ci["default_branch"]), encoding="utf-8"
+        render.s3_summary(target["name"], latest_rows, ci["default_branch"], pipeline_base), encoding="utf-8"
     )
     write_json(
         public / "manifests" / "index.json",

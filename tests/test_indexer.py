@@ -328,13 +328,13 @@ class PagesLayoutTest(WorkspaceTestCase):
         second = run_indexer(workspace, {})
         return first, second
 
-    def test_pages_match_the_output_of_the_pages_only_version(self):
-        """Without COVERAGE_LAYOUT the GitLab Pages layout stays as it was before the s3 layout.
+    def test_pages_match_reference_output(self):
+        """Without COVERAGE_LAYOUT the GitLab Pages layout is the default.
 
         Steps
         1. Run two pipelines of one branch for two coverage targets, the second one with a
         changed coverage of app-a.
-        Expected result: pages and manifests equal the reference hashes of commit b0265ca.
+        Expected result: pages and manifests match the reference hashes including the sort controls.
         """
         workspace = self.write_pages_fixture()
         env = ci_env(branch=PAGES_BRANCH, COVERAGE_TARGETS=PAGES_TARGETS)
@@ -350,10 +350,10 @@ class PagesLayoutTest(WorkspaceTestCase):
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertEqual(sha256(workspace / "public" / "index.html"), "956a836e48b80cf40755cda58c2dd0dd9f9a6cf3e78c668eb1f8ff88ac7abd39")
-        self.assertEqual(sha256(workspace / "public" / "app-a" / "index.html"), "0a22224d4c2fca7288fcd798969531f9015ad9a51e9a41a2546451ed2ee13ccd")
-        self.assertEqual(sha256(workspace / "public" / "app-a" / "branches" / "feature-x-y" / "index.html"), "bca9e38df92d3fb2f278950c39f097fccc7f93fb7ec215ab8a55a1fa623b67b8")
-        self.assertEqual(sha256(workspace / "public" / "app-b" / "index.html"), "b57d47fdb19e164a4269134248f2643c99cd6c78cf0e7ec2d0212e60f8cb9d35")
-        self.assertEqual(sha256(workspace / "public" / "app-b" / "branches" / "feature-x-y" / "index.html"), "9128a4f5455d33c0ab3c367a793aca0cf82dc99528542bb53f2030a812dae1d9")
+        self.assertEqual(sha256(workspace / "public" / "app-a" / "index.html"), "1d1701b62e1563f527509e8c5afbf330586eccefb784d8f755795c7c68216fb9")
+        self.assertEqual(sha256(workspace / "public" / "app-a" / "branches" / "feature-x-y" / "index.html"), "41dd44569f08f8d6455ac8da3fe41f6f936331e47337e280824fb0a9e4c5807b")
+        self.assertEqual(sha256(workspace / "public" / "app-b" / "index.html"), "cb6b3770917dbe2ffe44042d7d616851f14b2cef0661bf9d6560513859c9e976")
+        self.assertEqual(sha256(workspace / "public" / "app-b" / "branches" / "feature-x-y" / "index.html"), "d3c09da64255d5a5c245631abcdf8701259be6c3b8debbda0d532cb988ab3ba9")
         self.assertEqual(sha256(workspace / ".pages-cache" / "manifests" / "app-a.json"), "12bd7de79802cdbae867fb0891f832a823cad621214fab25bb060862ad876f41")
         self.assertEqual(sha256(workspace / ".pages-cache" / "manifests" / "app-b.json"), "ce6feac090a3075b81e9ab2510fcaca099f11c3f1957502b579bae46e3ec54f5")
 
@@ -593,7 +593,8 @@ class S3LayoutTest(WorkspaceTestCase):
         newer = make_workspace(self.base, "newer", lines="86.14%")
         seed_state(newer, older, RUN_KEY)
 
-        result = run_indexer(newer, s3_env(pipeline_id="482992"))
+        base = "https://github.example/team/shop/actions/runs/"
+        result = run_indexer(newer, s3_env(pipeline_id="482992", CI_PIPELINE_URL=base + "482992"))
 
         self.assertEqual(result.returncode, 0, result.stderr)
         latest = (newer / "public" / "branches" / BRANCH_KEY / "latest" / "index.html").read_text(encoding="utf-8")
@@ -606,8 +607,32 @@ class S3LayoutTest(WorkspaceTestCase):
         history = (newer / "public" / "branches" / BRANCH_KEY / "index.html").read_text(encoding="utf-8")
         for pipeline, coverage in ((PIPELINE_ID, "84.32%"), ("482992", "86.14%")):
             key = f"{pipeline}-{SHORT_SHA}"
-            self.assertIn(f"href='runs/{key}/index.html'>#{pipeline}</a>", history)
+            self.assertIn(f"href='{base}{pipeline}'>#{pipeline}</a>", history)
+            self.assertNotIn(f"href='runs/{key}/index.html'", history)
             self.assertIn(f"href='runs/{key}/html/index.html'>{coverage}</a>", history)
+        self.assertIn(f"href='{base}482992'>#482992</a>", service_page)
+
+    def test_gitlab_pipeline_links_are_only_in_dashboard_and_history(self):
+        url = f"https://gitlab.example:8443/group/subgroup/shop/-/pipelines/{PIPELINE_ID}"
+        workspace = make_workspace(self.base, "pipeline")
+        result = run_indexer(workspace, s3_env(CI_PIPELINE_URL=url))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        public = workspace / "public"
+        for directory in (public, public / "branches" / BRANCH_KEY):
+            page = (directory / "index.html").read_text(encoding="utf-8")
+            self.assertIn(f"href='{url}'>#{PIPELINE_ID}</a>", page)
+            self.assertNotIn(f"runs/{RUN_KEY}/index.html", page)
+        for path in public.rglob("*.json"):
+            self.assertNotIn("gitlab.example", path.read_text(encoding="utf-8"))
+        self.assertNotIn("gitlab.example", result.stdout + result.stderr)
+
+    def test_invalid_pipeline_urls_leave_the_id_as_text(self):
+        for url in ("https://user:pass@gitlab.example/shop/-/pipelines/42",
+                    "https://gitlab.example/shop/-/pipelines/42?token=secret",
+                    "https://github.example/team/shop/actions/runs/43",
+                    "javascript:alert(42)"):
+            with self.subTest(url=url), mock.patch.dict(os.environ, CI_PIPELINE_URL=url):
+                self.assertEqual(s3.pipeline_base_url("42"), "")
 
     def test_runs_of_other_branches_stay_in_the_service_manifest(self):
         """The service index keeps branches published by other pipelines.
@@ -657,7 +682,7 @@ class S3LayoutTest(WorkspaceTestCase):
         run_page = (public / "branches" / BRANCH_KEY / "runs" / RUN_KEY / "index.html").read_text(encoding="utf-8")
 
         self.assertIn(f"href='branches/{BRANCH_KEY}/index.html'>{BRANCH}</a>", service_page)
-        self.assertIn(f"href='branches/{BRANCH_KEY}/runs/{RUN_KEY}/index.html'>#{PIPELINE_ID}</a>", service_page)
+        self.assertIn(f"<td>#{PIPELINE_ID}</td>", service_page)
         self.assertIn(f"href='branches/{BRANCH_KEY}/runs/{RUN_KEY}/html/index.html'>84.32%</a>", service_page)
         self.assertNotIn("/latest/", service_page)
         self.assertNotIn("<th>Latest</th>", service_page)
@@ -667,10 +692,11 @@ class S3LayoutTest(WorkspaceTestCase):
             self.assertNotIn("<th>Report</th>", page)
             self.assertNotIn(">run page</a>", page)
         self.assertIn('href="latest/index.html">Latest report</a>', branch_page)
-        self.assertIn(f"href='runs/{RUN_KEY}/index.html'>#{PIPELINE_ID}</a>", branch_page)
+        self.assertIn(f"<td>#{PIPELINE_ID}</td>", branch_page)
         self.assertIn('href="../../index.html"', branch_page)
         self.assertIn('href="html/index.html"', run_page)
         self.assertIn('href="../../index.html"', run_page)
+        self.assertIn('href="../../../../index.html"', run_page)
 
     def test_merge_request_pipeline_publishes_under_the_source_branch(self):
         """COVERAGE_BRANCH names the branch when CI_COMMIT_REF_NAME is a merge request ref.
@@ -736,7 +762,7 @@ class S3LayoutTest(WorkspaceTestCase):
         self.assertNotIn(LEAK, plan)
         self.assertNotIn(LEAK, log)
         self.assertIn(f"<td>{SHORT_SHA}</td>", service_page)
-        self.assertIn(f"href='branches/{BRANCH_KEY}/runs/{RUN_KEY}/index.html'>#{PIPELINE_ID}</a>", service_page)
+        self.assertIn(f"<td>#{PIPELINE_ID}</td>", service_page)
         self.assertIn(f"<th>Pipeline</th><td>#{PIPELINE_ID}</td>", run_page)
         self.assertIn(f"Coverage report page:  {SERVICE_ROOT}/branches/{BRANCH_KEY}/runs/{RUN_KEY}/index.html", log)
         self.assertIn(f"Coverage service page: {SERVICE_ROOT}/index.html", log)

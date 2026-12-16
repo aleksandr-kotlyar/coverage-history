@@ -4,3 +4,8 @@ body{font-family:ui-sans-serif,-apple-system,Segoe UI,Roboto,Arial;margin:24px;b
 .nav{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 14px} .btn{display:inline-block;border:1px solid #25314a;border-radius:10px;padding:8px 12px;background:rgba(17,26,43,.65)}
 table{width:100%;border-collapse:collapse;margin-top:14px} th,td{border-bottom:1px solid #25314a;padding:10px 8px;text-align:left} th{color:#9fb0c9;font-weight:600}
 th.sortable{cursor:pointer}
+th.sortable button{padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer;white-space:nowrap}
+th.sortable button::after{content:"↕" / "";display:inline-block;width:1em;margin-left:4px;color:#8596b2}
+th[aria-sort="ascending"] button::after{content:"↑" / ""}
+th[aria-sort="descending"] button::after{content:"↓" / ""}
+th[aria-sort] button::after,th.sortable:hover button,th.sortable button:focus-visible{color:#e6edf7}

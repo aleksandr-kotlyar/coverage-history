@@ -8,8 +8,9 @@ run from one static dashboard. No database or application server required.
 
 In this example, `feature/express` went from 76% to 84%. That's **8 percentage points**
 above its previous run and **4 points** above `main`. Click **feature/express** for
-the branch history, **#105** for the pipeline summary, or **84.00%** for its HTML
-report. On the branch page, **Latest report** always opens the newest report.
+the branch history, **#105** for the CI run, or **84.00%** for its HTML report.
+Select **Branch** or **Run Date** to sort, then select it again to reverse the order.
+On the branch page, **Latest report** always opens the newest report.
 [Try it locally](#try-it-locally).
 
 ## Hosting and integrations
@@ -58,7 +59,7 @@ above in a temporary directory. No bucket, credentials or CI runner required.
 
 Open the file printed on the last line. Select **feature/express** to see pipelines
 **#105** and **#102**. The highest numeric pipeline ID comes first, even if an older
-pipeline finishes later.
+pipeline finishes later. The local demo has no CI links, so pipeline IDs appear as text.
 
 ## Connect your coverage job
 
@@ -185,8 +186,11 @@ manifests/runs/<run-key>.json                   source of history
 ```
 
 - A branch key combines a slug with eight hex digits of the original name's SHA-1.
-  This distinguishes `feature/foo` from `feature-foo`. The S3 dashboard uses relative
-  links and displays commit and pipeline IDs without links to the code host.
+  This distinguishes `feature/foo` from `feature-foo`.
+- The S3 dashboard and branch history use the publishing job's `CI_PIPELINE_URL`
+  to link pipeline IDs to GitLab pipelines or GitHub Actions runs in the same project.
+  This exposes the project URL to dashboard readers. Unset the variable to show plain
+  IDs instead. Manifests keep relative paths and IDs only.
 - A run key is `<CI_PIPELINE_ID>-<CI_COMMIT_SHORT_SHA>`. A retry replaces the same run.
   A late run leaves `latest/` alone if the downloaded metadata includes a newer pipeline.
 - Keep run metadata and reports together when setting retention rules. Each publication
