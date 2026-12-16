@@ -10,7 +10,7 @@
 #     that signs the requests);
 #   - COVERAGE_S3_REGION (optional): the signing region when the s3cfg has no bucket_location;
 #   - COVERAGE_INDEXER_PROJECT (the indexer project id or URL-encoded path) and
-#     COVERAGE_INDEXER_REF: the job downloads the indexer, assets and publish script from that
+#     COVERAGE_INDEXER_REF: the job downloads both Python files, assets and publish script from that
 #     project through the GitLab API with CI_JOB_TOKEN. The token reads public and internal
 #     repositories unless the instance limits the job token scope; in that case add the
 #     consuming project to the job token allowlist of the indexer project. This is not
@@ -66,7 +66,7 @@
         [ -n "$value" ] || { echo "ERROR: $name is not set" >&2; exit 1; }
       done
       mkdir -p "$COVERAGE_INDEXER_DIR/scripts" "$COVERAGE_INDEXER_DIR/assets"
-      for file in indexer.py scripts/publish_s3.sh assets/table-sort.js assets/style.css assets/home.css; do
+      for file in indexer.py history.py scripts/publish_s3.sh assets/table-sort.js assets/style.css assets/home.css; do
         encoded_file=$(printf %s "$file" | sed 's|/|%2F|g')
         url="$CI_API_V4_URL/projects/$COVERAGE_INDEXER_PROJECT/repository/files/$encoded_file/raw?ref=$COVERAGE_INDEXER_REF"
         curl -fsSL --header "JOB-TOKEN: $CI_JOB_TOKEN" "$url" -o "$COVERAGE_INDEXER_DIR/$file" 2>/dev/null || {

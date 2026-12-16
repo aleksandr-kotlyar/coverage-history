@@ -133,7 +133,8 @@ done
 def load_indexer():
     spec = importlib.util.spec_from_file_location("coverage_indexer", INDEXER)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    with mock.patch.object(sys, "path", [str(REPO_ROOT), *sys.path]):
+        spec.loader.exec_module(module)
     return module
 
 
@@ -1212,7 +1213,7 @@ class TemplateScriptTest(unittest.TestCase):
         return subprocess.run(["sh", "-c", self.script], cwd=self.base, env=env, capture_output=True, text=True, check=False)
 
     def test_downloads_sources_and_assets_without_naming_the_request(self):
-        """The download step fetches the indexer, publisher and dashboard assets from one ref.
+        """The download step fetches both Python modules, publisher and dashboard assets from one ref.
 
         Steps
         1. Run the shell block of the template with the test double of curl.
@@ -1222,7 +1223,10 @@ class TemplateScriptTest(unittest.TestCase):
         result = self.run_block()
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        files = ["indexer.py", "scripts/publish_s3.sh", "assets/table-sort.js", "assets/style.css", "assets/home.css"]
+        files = [
+            "indexer.py", "history.py", "scripts/publish_s3.sh",
+            "assets/table-sort.js", "assets/style.css", "assets/home.css",
+        ]
         calls = read_lines(self.log)
         self.assertEqual(len(calls), len(files))
         for path, call in zip(files, calls):

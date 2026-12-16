@@ -3,6 +3,7 @@ FROM python:3.12-alpine
 WORKDIR /work
 
 COPY --chmod=755 indexer.py /opt/coverage-history/indexer.py
+COPY history.py /opt/coverage-history/
 COPY assets/ /opt/coverage-history/assets/
 RUN ln -s /opt/coverage-history/indexer.py /usr/local/bin/coverage-pages-indexer
 
