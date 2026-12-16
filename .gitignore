@@ -2,3 +2,4 @@ public
 .pages-cache
 .idea
 __pycache__
+.coverage-state

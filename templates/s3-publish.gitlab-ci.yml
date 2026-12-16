@@ -1,0 +1,83 @@
+# Publishes a detailed HTML coverage report to an S3 bucket with coverage-indexer and s5cmd,
+# the same way the Allure jobs do it. Never deletes stored objects.
+#
+# Nothing about the storage is stored in the consuming repository: the job takes it from
+# CI/CD variables and keeps it out of the job log. The output of s5cmd and the message of
+# curl are never shown or stored, the log names the operation and the exit code only.
+#   - COVERAGE_BUCKET: the bucket, a masked variable of the project;
+#   - COVERAGE_S3CFG: a File variable with an s3cfg allowed to write to the bucket. Keys:
+#     access_key, secret_key, host_base, optional use_https and bucket_location (the region
+#     that signs the requests);
+#   - COVERAGE_S3_REGION (optional): the signing region when the s3cfg has no bucket_location;
+#   - COVERAGE_INDEXER_PROJECT (the indexer project id or URL-encoded path) and
+#     COVERAGE_INDEXER_REF: the job downloads indexer.py and scripts/publish_s3.sh from that
+#     project through the GitLab API with CI_JOB_TOKEN. The token reads public and internal
+#     repositories unless the instance limits the job token scope; in that case add the
+#     consuming project to the job token allowlist of the indexer project. This is not
+#     verified by the template, check it on the first job run.
+#
+# The job image needs sh, python3, s5cmd and curl, the job sets it itself. Do not enable the
+# CI debug trace for this job: it prints every variable.
+#
+# Usage:
+#   include:
+#     - project: your-group/coverage-indexer
+#       file: templates/s3-publish.gitlab-ci.yml
+#       ref: v1.2.3
+#   unit_coverage_publish:
+#     extends: .coverage_publish_s3
+#     stage: report
+#     image: an image with sh, python3, s5cmd and curl
+#     needs: [{ job: unit_coverage, artifacts: true }]
+#     variables:
+#       COVERAGE_SERVICE: unit
+#       COVERAGE_S3CFG: "$S3CMD_REPORTS"
+#       COVERAGE_INDEXER_PROJECT: your-group%2Fcoverage-indexer
+#       COVERAGE_INDEXER_REF: v1.2.3   # same ref as in the include above
+#       COVERAGE_TARGETS: '[{"app":"unit","name":"Unit","job_name":"unit_coverage","html_dir":"reports/coverage/html","summary_file":"reports/coverage/summary.txt"}]'
+#
+# Optional variables of a job:
+#   - COVERAGE_PROJECT (default CI_PROJECT_NAME): the project segment of the storage path;
+#   - COVERAGE_S3_PREFIX (default coverage): the root of the published tree.
+#
+# Enable it in this order: publish the tag in the indexer project first, add the include to
+# the consuming project after that. GitLab does not create any pipeline of the consuming
+# project while the included ref does not exist.
+
+.coverage_publish_s3:
+  when: on_success
+  allow_failure: true
+  interruptible: true
+  timeout: 30m
+  # One publisher per service: pipelines of the service wait for each other.
+  resource_group: "coverage-publish-$COVERAGE_SERVICE"
+  variables:
+    GIT_STRATEGY: none
+    COVERAGE_LAYOUT: s3
+    COVERAGE_S3_PREFIX: coverage
+    COVERAGE_INDEXER_DIR: .coverage-indexer
+  script:
+    # The indexer sources are taken from its repository at the same ref as this template.
+    # The job log gets neither the URL of the request nor the message of curl: both can name
+    # the host.
+    - |
+      for name in CI_JOB_TOKEN CI_API_V4_URL COVERAGE_INDEXER_PROJECT COVERAGE_INDEXER_REF COVERAGE_BUCKET; do
+        eval "value=\${$name:-}"
+        [ -n "$value" ] || { echo "ERROR: $name is not set" >&2; exit 1; }
+      done
+      mkdir -p "$COVERAGE_INDEXER_DIR/scripts"
+      for file in indexer.py scripts/publish_s3.sh; do
+        encoded_file=$(printf %s "$file" | sed 's|/|%2F|g')
+        url="$CI_API_V4_URL/projects/$COVERAGE_INDEXER_PROJECT/repository/files/$encoded_file/raw?ref=$COVERAGE_INDEXER_REF"
+        curl -fsSL --header "JOB-TOKEN: $CI_JOB_TOKEN" "$url" -o "$COVERAGE_INDEXER_DIR/$file" 2>/dev/null || {
+          code=$?
+          case $code in
+            22) reason="the API answered with an HTTP error: check the ref, the file and the job token access" ;;
+            6|7|28|35|52) reason="the API is not reachable" ;;
+            *) reason="curl exit code $code" ;;
+          esac
+          echo "ERROR: cannot download $file from the indexer project: $reason" >&2
+          exit 1
+        }
+      done
+    - sh "$COVERAGE_INDEXER_DIR/scripts/publish_s3.sh"
