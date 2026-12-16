@@ -29,7 +29,7 @@ jobs:
         with:
           targets: '[{"app":"shop","name":"Checkout","job_name":"unit"}]'
           cache-key: coverage-smoke
-      - uses: ./actions/s3
+      - uses: ./
         env:
           S5CMD_STUB_LOG: ${{ runner.temp }}/calls
           S5CMD_STUB_ENV: ${{ runner.temp }}/stub-env

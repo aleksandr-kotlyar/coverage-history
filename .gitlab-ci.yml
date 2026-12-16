@@ -1,0 +1,24 @@
+stages: [test, release]
+
+workflow:
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\//'
+
+test:
+  stage: test
+  image: python:3.12
+  script:
+    - python -m pip install -r requirements-diff-cover.txt
+    - python -m unittest discover -s tests
+
+publish-component:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/cli:latest
+  rules:
+    - if: '$CI_COMMIT_TAG'
+  script:
+    - echo "Publishing coverage-s3 $CI_COMMIT_TAG"
+  release:
+    tag_name: '$CI_COMMIT_TAG'
+    description: 'Coverage History $CI_COMMIT_TAG for S3 and MinIO. See the [changelog]($CI_PROJECT_URL/-/blob/$CI_COMMIT_TAG/CHANGELOG.md).'

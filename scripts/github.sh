@@ -2,7 +2,8 @@
 # Both composite actions run in the caller's workspace, beside its coverage artifacts.
 set -eu
 
-export COVERAGE_INDEXER_DIR="$GITHUB_ACTION_PATH/../.."
+COVERAGE_INDEXER_DIR=$(cd "$(dirname "$0")/.." && pwd)
+export COVERAGE_INDEXER_DIR
 export CI_COMMIT_REF_NAME="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
 export CI_PROJECT_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
 export CI_PIPELINE_ID="$GITHUB_RUN_ID"

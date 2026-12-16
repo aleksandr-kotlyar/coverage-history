@@ -1,0 +1,30 @@
+name: Mirror releases to GitLab
+on:
+  push:
+    branches: [master]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    if: github.repository == 'aleksandr-kotlyar/coverage-history'
+    runs-on: ubuntu-latest
+    concurrency: mirror-${{ github.ref }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Push the current branch or version tag without rewriting history
+        env:
+          MIRROR_KEY: ${{ secrets.GITLAB_MIRROR_SSH_KEY }}
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/gitlab-key"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$MIRROR_KEY" > "$key"
+          unset MIRROR_KEY
+          echo 'gitlab.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf' > "$RUNNER_TEMP/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
+          git push git@gitlab.com:aleksandr-kotlyar/coverage-history.git "$GITHUB_REF:$GITHUB_REF"
