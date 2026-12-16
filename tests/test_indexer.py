@@ -369,6 +369,30 @@ class PagesLayoutTest(WorkspaceTestCase):
         self.assertEqual(sha256(workspace / ".pages-cache" / "manifests" / "app-a.json"), "12bd7de79802cdbae867fb0891f832a823cad621214fab25bb060862ad876f41")
         self.assertEqual(sha256(workspace / ".pages-cache" / "manifests" / "app-b.json"), "ce6feac090a3075b81e9ab2510fcaca099f11c3f1957502b579bae46e3ec54f5")
 
+    def test_pages_link_to_a_cached_branch_without_a_slug(self):
+        """A cached report without a slug still has a working branch link.
+
+        Steps
+        1. Remove the slug from a cached branch and publish master.
+        Expected result: the summary links to the generated branch history.
+        """
+        workspace = self.write_pages_fixture()
+        first = run_indexer(workspace, ci_env(branch=PAGES_BRANCH, COVERAGE_TARGETS=PAGES_TARGETS))
+        self.assertEqual(first.returncode, 0, first.stderr)
+        manifest = workspace / ".pages-cache" / "manifests" / "app-a.json"
+        rows = json.loads(manifest.read_text(encoding="utf-8"))
+        del rows[0]["slug"]
+        manifest.write_text(json.dumps(rows), encoding="utf-8")
+        shutil.rmtree(workspace / "public")
+
+        second = run_indexer(workspace, ci_env(branch="master", pipeline_id="500000", COVERAGE_TARGETS=PAGES_TARGETS))
+
+        self.assertEqual(second.returncode, 0, second.stderr)
+        app = workspace / "public" / "app-a"
+        link = "./branches/feature-x-y/index.html"
+        self.assertIn(f"href='{link}'>{PAGES_BRANCH}</a>", (app / "index.html").read_text(encoding="utf-8"))
+        self.assertTrue((app / link).is_file())
+
     def test_pages_layout_reads_the_report_from_custom_paths(self):
         """A target with html_dir and summary_file works in the GitLab Pages layout too.
 
@@ -1213,7 +1237,7 @@ class TemplateScriptTest(unittest.TestCase):
         return subprocess.run(["sh", "-c", self.script], cwd=self.base, env=env, capture_output=True, text=True, check=False)
 
     def test_downloads_sources_and_assets_without_naming_the_request(self):
-        """The download step fetches both Python modules, publisher and dashboard assets from one ref.
+        """The download step fetches the Python modules, publisher and dashboard assets from one ref.
 
         Steps
         1. Run the shell block of the template with the test double of curl.
@@ -1224,7 +1248,7 @@ class TemplateScriptTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         files = [
-            "indexer.py", "history.py", "scripts/publish_s3.sh",
+            "indexer.py", "history.py", "render.py", "scripts/publish_s3.sh",
             "assets/table-sort.js", "assets/style.css", "assets/home.css",
         ]
         calls = read_lines(self.log)

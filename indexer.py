@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 import hashlib
-import html
 import json
 import os
 import re
@@ -10,6 +9,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 import history
+import render
 
 GOLDEN_WARNING = "\033[38;5;179m"
 RESET_COLOR = "\033[0m"
@@ -24,23 +24,6 @@ TARGET_REQUIRED_FIELDS = ("app", "name", "job_name")
 TARGET_OPTIONAL_FIELDS = ("html_dir", "summary_file")
 PATH_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
 SHORT_SHA_RE = re.compile(r"^[0-9A-Za-z]+$")
-
-ASSETS_DIR = Path(__file__).resolve().parent / "assets"
-
-
-def read_asset(name: str) -> str:
-    return (ASSETS_DIR / name).read_text(encoding="utf-8").rstrip("\n")
-
-
-TABLE_SORT_SCRIPT = read_asset("table-sort.js")
-HOME_PAGE_CSS = read_asset("home.css")
-REPORT_PAGE_CSS = read_asset("style.css")
-# Keep the original Pages history HTML byte-for-byte, including its smaller stylesheet.
-PAGES_HISTORY_CSS = re.sub(r"\.muted\s*\{[^}]*\} *", "", REPORT_PAGE_CSS, count=1)
-
-
-def table_sort_script(table_id: str) -> str:
-    return TABLE_SORT_SCRIPT.replace("__TABLE_ID__", table_id)
 
 
 def fail(message: str):
@@ -202,110 +185,10 @@ def build_models(unit: str, reports_dir: Path, manifests_dir: Path, public_dir: 
     save_manifest(manifest, valid)
 
     histories = dict(history.branch_histories(valid))
+    # Older Pages manifests can lack a slug. Use the same path for the link and the page.
+    for branch, runs in histories.items():
+        runs[0]["slug"] = slugify(branch)
     return history.latest_runs(histories.items()), histories
-
-
-def fmt_cov(v):
-    return "N/A" if v is None else f"{v:.2f}%"
-
-
-def fmt_diff(v):
-    if v is None:
-        return "N/A"
-    return f"{'+' if v >= 0 else ''}{v:.2f}%"
-
-
-def fmt_default_run(row):
-    pipeline_id = row.get("pipeline_id")
-    return f"{fmt_cov(row.get('coverage'))} (#{pipeline_id})" if pipeline_id else "N/A"
-
-
-def render_unit_page(unit_name: str, nav_targets, rows, default_branch: str):
-    default, comparisons = history.compare_with_default(rows, default_branch)
-    default_cell = fmt_default_run(default)
-    lines = []
-    for r, vs_default in comparisons:
-        branch_slug = slugify(r["branch"])
-        lines.append(
-            "<tr>"
-            f"<td><a href='./branches/{branch_slug}/index.html'>{r['branch']}</a></td>"
-            f"<td>{r.get('created_at', 'N/A')}</td>"
-            f"<td><a href='{r['commit_url']}'>{r['short']}</a></td>"
-            f"<td><a href='{r['pipeline_url']}'>#{r['pipeline_id']}</a></td>"
-            f"<td><a href='../{r['report_dir']}/index.html'>Report</a></td>"
-            f"<td>{fmt_cov(r['coverage'])}</td>"
-            f"<td>{fmt_cov(r['prev'])}</td>"
-            f"<td>{fmt_diff(r['diff'])}</td>"
-            f"<td>{default_cell}</td>"
-            f"<td>{fmt_diff(vs_default)}</td>"
-            "</tr>"
-        )
-
-    nav_links = ['<a class="btn" href="../">Home</a>']
-    for t in nav_targets:
-        nav_links.append(f'<a class="btn" href="../{t["app"]}/">{t["name"]} Coverage</a>')
-
-    return f"""<!doctype html>
-<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
-<title>{unit_name} Coverage</title>
-<style>
-{REPORT_PAGE_CSS}
-</style></head><body><div class=\"card\"><h1>{unit_name} Coverage</h1>
-<div class=\"nav\">{''.join(nav_links)}</div>
-<p class=\"muted\">Branches with available coverage reports. Click branch to open the collected report.</p>
-<table id="summary-table"><thead><tr><th class="sortable" data-sort-type="string">Branch</th><th class="sortable" data-sort-type="date">Run Date</th><th>Commit</th><th>Pipeline</th><th>Report</th><th>Coverage</th><th>Prev</th><th>Diff</th><th>{default_branch}</th><th>Vs {default_branch}</th></tr></thead><tbody>
-{''.join(lines) if lines else f'<tr><td colspan="10">No {unit_name} reports found.</td></tr>'}
-</tbody></table></div>
-<script>
-{table_sort_script("summary-table")}
-</script>
-</body></html>"""
-
-
-def render_branch_history_page(unit_name: str, branch: str, rows):
-    lines = []
-    for r in rows:
-        lines.append(
-            "<tr>"
-            f"<td>{r.get('created_at', 'N/A')}</td>"
-            f"<td><a href='{r['commit_url']}'>{r['short']}</a></td>"
-            f"<td><a href='{r['pipeline_url']}'>#{r['pipeline_id']}</a></td>"
-            f"<td><a href='../../../{r['report_dir']}/index.html'>Report</a></td>"
-            f"<td>{fmt_cov(r['coverage'])}</td>"
-            f"<td>{fmt_cov(r['prev'])}</td>"
-            f"<td>{fmt_diff(r['diff'])}</td>"
-            "</tr>"
-        )
-    return f"""<!doctype html>
-<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
-<title>{unit_name} Branch History: {branch}</title>
-<style>
-{PAGES_HISTORY_CSS}
-</style></head><body><div class=\"card\"><h1>{unit_name} Branch History: {branch}</h1>
-<div class=\"nav\"><a class=\"btn\" href=\"../../\">Back to Summary</a></div>
-<table id="history-table"><thead><tr><th class="sortable" data-sort-type="date">Run Date</th><th>Commit</th><th>Pipeline</th><th>Report</th><th>Coverage</th><th>Prev</th><th>Diff</th></tr></thead><tbody>
-{''.join(lines) if lines else '<tr><td colspan="7">No branch history found.</td></tr>'}
-</tbody></table></div>
-<script>
-{table_sort_script("history-table")}
-</script>
-</body></html>"""
-
-
-def render_home_page(targets):
-    buttons = "".join(
-        f"<a class=\"btn\" href=\"{t['app']}/\">{t['name']} Coverage</a>" for t in targets
-    )
-    names = "/".join(t["name"] for t in targets)
-    return f"""<!doctype html>
-<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
-<title>Coverage Home</title>
-<style>
-{HOME_PAGE_CSS}
-</style></head><body><div class=\"card\"><h1>Coverage Home</h1>
-<p class=\"desc\">Single Pages deployment with links to {names} reports.</p>
-<div class=\"grid\">{buttons}</div>
-</div></body></html>"""
 
 
 def read_ci_context() -> dict:
@@ -410,136 +293,6 @@ def run_record(context: dict, ci: dict, target: dict, coverage) -> dict:
     }
 
 
-def link_cell(href: str, text) -> str:
-    return f"<td><a href='{href}'>{html.escape(str(text))}</a></td>"
-
-
-def text_cell(text) -> str:
-    return f"<td>{html.escape(str(text))}</td>"
-
-
-def render_table_page(title: str, nav_links, intro: str, table_id: str, header: str, rows_html: str) -> str:
-    nav = "".join(f'<a class="btn" href="{href}">{html.escape(label)}</a>' for label, href in nav_links)
-    return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{html.escape(title)}</title>
-<style>
-{REPORT_PAGE_CSS}
-</style></head><body><div class="card"><h1>{html.escape(title)}</h1>
-<div class="nav">{nav}</div>
-<p class="muted">{intro}</p>
-<table id="{table_id}"><thead><tr>{header}</tr></thead><tbody>
-{rows_html}
-</tbody></table></div>
-<script>
-{table_sort_script(table_id)}
-</script>
-</body></html>"""
-
-
-def render_service_page(name: str, rows, default_branch: str) -> str:
-    default, comparisons = history.compare_with_default(rows, default_branch)
-    default_cell = fmt_default_run(default)
-    lines = []
-    for r, vs_default in comparisons:
-        key = r["branch_key"]
-        lines.append(
-            "<tr>"
-            + link_cell(f"branches/{key}/index.html", r["branch"])
-            + text_cell(r.get("created_at", "N/A"))
-            + text_cell(r["commit_short_sha"])
-            + text_cell(f"#{r['pipeline_id']}")
-            + link_cell(f"branches/{key}/latest/index.html", "latest")
-            + link_cell(f"branches/{key}/runs/{r['run_key']}/index.html", "run page")
-            + text_cell(fmt_cov(r.get("coverage")))
-            + text_cell(fmt_cov(r.get("prev")))
-            + text_cell(fmt_diff(r.get("diff")))
-            + text_cell(default_cell)
-            + text_cell(fmt_diff(vs_default))
-            + "</tr>"
-        )
-    header = (
-        '<th class="sortable" data-sort-type="string">Branch</th>'
-        '<th class="sortable" data-sort-type="date">Run Date</th>'
-        "<th>Commit</th><th>Pipeline</th><th>Latest</th><th>Report</th>"
-        "<th>Coverage</th><th>Prev</th><th>Diff</th>"
-        f"<th>{html.escape(default_branch)}</th><th>Vs {html.escape(default_branch)}</th>"
-    )
-    body = "".join(lines) if lines else '<tr><td colspan="11">No reports found.</td></tr>'
-    return render_table_page(
-        f"{name} Coverage",
-        [],
-        "Latest coverage report per branch. Paths use branch keys, raw branch names are kept in manifests.",
-        "summary-table",
-        header,
-        body,
-    )
-
-
-def render_branch_page(name: str, branch: str, rows) -> str:
-    lines = []
-    for r in rows:
-        lines.append(
-            "<tr>"
-            + text_cell(r.get("created_at", "N/A"))
-            + text_cell(r["commit_short_sha"])
-            + text_cell(f"#{r['pipeline_id']}")
-            + link_cell(f"runs/{r['run_key']}/index.html", "run page")
-            + text_cell(fmt_cov(r.get("coverage")))
-            + text_cell(fmt_cov(r.get("prev")))
-            + text_cell(fmt_diff(r.get("diff")))
-            + "</tr>"
-        )
-    header = (
-        '<th class="sortable" data-sort-type="date">Run Date</th>'
-        "<th>Commit</th><th>Pipeline</th><th>Report</th><th>Coverage</th><th>Prev</th><th>Diff</th>"
-    )
-    body = "".join(lines) if lines else '<tr><td colspan="7">No runs found.</td></tr>'
-    return render_table_page(
-        f"{name} Branch History: {branch}",
-        [("Back to Summary", "../../index.html")],
-        f"All published runs of branch <code>{html.escape(branch)}</code>.",
-        "history-table",
-        header,
-        body,
-    )
-
-
-def render_run_page(name: str, record: dict) -> str:
-    title = f"{name} Run {record['run_key']}"
-    fields = (
-        ("Branch", html.escape(f"{record['branch']} ({record['branch_key']})")),
-        ("Pipeline", html.escape(f"#{record['pipeline_id']}")),
-        ("Commit", html.escape(record["commit_short_sha"])),
-        ("Created", html.escape(record["created_at"])),
-        ("Lines coverage", fmt_cov(record["coverage"])),
-    )
-    rows = "".join(f"<tr><th>{label}</th><td>{value}</td></tr>" for label, value in fields)
-    return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{html.escape(title)}</title>
-<style>
-{REPORT_PAGE_CSS}
-</style></head><body><div class="card"><h1>{html.escape(title)}</h1>
-<div class="nav"><a class="btn" href="html/index.html">Open coverage report</a><a class="btn" href="../../index.html">Branch history</a><a class="btn" href="../../../index.html">{html.escape(name)} coverage</a></div>
-<table><tbody>
-{rows}
-</tbody></table></div>
-</body></html>"""
-
-
-def render_latest_page(name: str, record: dict) -> str:
-    # Storage keeps one copy of the report per run, so the stable latest link is a redirect page.
-    report_href = f"../runs/{record['run_key']}/html/index.html"
-    title = f"{name} latest coverage: {record['branch']}"
-    return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0; url={report_href}">
-<title>{html.escape(title)}</title></head><body>
-<p>Latest coverage report of branch <code>{html.escape(record['branch'])}</code>: run {html.escape(record['run_key'])}, pipeline #{html.escape(record['pipeline_id'])}, lines {fmt_cov(record["coverage"])}.</p>
-<p><a href="{report_href}">Open coverage report</a> or <a href="../runs/{record['run_key']}/index.html">the run summary</a>.</p>
-</body></html>"""
-
-
 def run_s3_layout(coverage_targets):
     if len(coverage_targets) != 1:
         fail(f"the s3 layout publishes exactly one coverage target per job, got {len(coverage_targets)}")
@@ -573,7 +326,7 @@ def run_s3_layout(coverage_targets):
     run_dir.mkdir(parents=True)
     shutil.copytree(html_dir, run_dir / "html")
     write_json(run_dir / "coverage-summary.json", record)
-    (run_dir / "index.html").write_text(render_run_page(target["name"], record), encoding="utf-8")
+    (run_dir / "index.html").write_text(render.s3_run(target["name"], record), encoding="utf-8")
     write_json(public / "manifests" / "runs" / f"{run_key}.json", record)
 
     state = context["state_dir"]
@@ -589,7 +342,7 @@ def run_s3_layout(coverage_targets):
     branch_history = history.annotate_history(r for r in runs if r["branch"] == ci["branch"])
     newest = branch_history[0]
     (public / "branches" / key / "index.html").write_text(
-        render_branch_page(target["name"], ci["branch"], branch_history), encoding="utf-8"
+        render.s3_branch(target["name"], ci["branch"], branch_history), encoding="utf-8"
     )
     write_json(
         public / "manifests" / "branches" / f"{key}.json",
@@ -610,7 +363,7 @@ def run_s3_layout(coverage_targets):
     branches = [dict(strip_diff(row), latest_run_key=row["run_key"]) for row in latest_rows]
     branches.sort(key=lambda x: x.get("branch", ""))
     (public / "index.html").write_text(
-        render_service_page(target["name"], latest_rows, ci["default_branch"]), encoding="utf-8"
+        render.s3_summary(target["name"], latest_rows, ci["default_branch"]), encoding="utf-8"
     )
     write_json(
         public / "manifests" / "index.json",
@@ -629,7 +382,7 @@ def run_s3_layout(coverage_targets):
     shutil.rmtree(latest_dir, ignore_errors=True)
     if update_latest:
         latest_dir.mkdir(parents=True)
-        (latest_dir / "index.html").write_text(render_latest_page(target["name"], record), encoding="utf-8")
+        (latest_dir / "index.html").write_text(render.s3_latest(target["name"], record), encoding="utf-8")
 
     # Upload plan for scripts/publish_s3.sh, one "<local path> <storage key>" per line.
     # The run data goes first so that latest/ and the manifests never reference a missing report.
@@ -698,19 +451,19 @@ def run_pages_layout(coverage_targets):
         latest_rows_by_app[target["app"]] = latest_rows
         history_by_app[target["app"]] = history_by_branch
 
-    (public_dir / "index.html").write_text(render_home_page(coverage_targets), encoding="utf-8")
+    (public_dir / "index.html").write_text(render.pages_home(coverage_targets), encoding="utf-8")
     for target in coverage_targets:
         nav_targets = [t for t in coverage_targets if t["app"] != target["app"]]
         app_dir = public_dir / target["app"]
         (app_dir / "index.html").write_text(
-            render_unit_page(target["name"], nav_targets, latest_rows_by_app[target["app"]], default_branch),
+            render.pages_summary(target["name"], nav_targets, latest_rows_by_app[target["app"]], default_branch),
             encoding="utf-8",
         )
         for branch_name, branch_rows in history_by_app[target["app"]].items():
-            branch_dir = app_dir / "branches" / slugify(branch_name)
+            branch_dir = app_dir / "branches" / branch_rows[0]["slug"]
             branch_dir.mkdir(parents=True, exist_ok=True)
             (branch_dir / "index.html").write_text(
-                render_branch_history_page(target["name"], branch_name, branch_rows),
+                render.pages_branch(target["name"], branch_name, branch_rows),
                 encoding="utf-8",
             )
 
