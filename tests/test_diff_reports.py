@@ -59,9 +59,19 @@ class DiffReportsTest(unittest.TestCase):
             links = re.findall(r'href="([^"]*diff-cover-[^"]+\.html)"', page.read_text())
             self.assertEqual([Path(link).name for link in links], [f"diff-cover-{sha}.html" for sha in bases])
             for link, base in zip(links, bases):
-                report = (page.parent / link).read_text()
+                path = page.parent / link
+                report = path.read_text()
                 percent = 0 if base == prev else 50
-                self.assertRegex(report, rf"<b>Coverage</b>: {percent}(?:\.0)?%")
+                self.assertRegex(report, rf"<strong>{percent}(?:\.0)?%</strong>")
+                self.assertIn(f'diff-cover-{base}.html" title="{base}" aria-current="page"', report)
+                self.assertIn("vs previous #2", report)
+                self.assertIn("vs main #1", report)
+                self.assertIn('href="#file-0-L3" class="bad"', report)
+                self.assertIn('class="row miss" id="file-0-L3"', report)
+                self.assertEqual('class="row hit" id="file-0-L2"' in report, base == main)
+                links_back = re.findall(r'<a href="([^"]+)"', report.split("</nav>")[0])
+                self.assertEqual([(path.parent / href).resolve() for href in links_back],
+                                 [(root / "index.html").resolve(), branch.resolve()])
 
         self.publish(layout, 4, "main", 95)
         summary = (root / "index.html").read_text()
@@ -76,14 +86,31 @@ class DiffReportsTest(unittest.TestCase):
     def test_pages_reports(self):
         self.check_layout("pages")
 
+    def test_multiple_files_have_distinct_anchors_and_escaped_code(self):
+        main = self.publish("s3", 1, "main", 90)
+        (self.root / "a&b.py").write_text('name = "<script>"\nnext = 2\n')
+        self.git("add", "a&b.py")
+        with (self.root / "lcov.info").open("a") as summary:
+            summary.write("SF:a&b.py\nDA:1,1\nDA:2,0\nend_of_record\n")
+        self.publish("s3", 2, "topic", 70)
+        report = next((self.root / "public").rglob(f"diff-cover-{main}.html")).read_text()
+        self.assertIn("a&amp;b.py", report)
+        self.assertIn("&lt;script&gt;", report)
+        self.assertIn('class="row miss" id="file-0-L2"', report)
+        self.assertIn('class="row hit" id="file-1-L2"', report)
+        self.assertIn("Fully covered", report)
+        self.assertNotIn("vs previous", report)
+
     def test_unavailable_baseline_does_not_break_other_comparisons(self):
         self.publish("s3", 1, "main", 90)
-        manifest = next((self.root / ".coverage-state/manifests/runs").glob("*.json"))
+        prev = self.publish("s3", 2, "topic", 70)
+        manifest = next((self.root / ".coverage-state/manifests/runs").glob("1-*.json"))
         record = json.loads(manifest.read_text())
         record["commit_sha"] = "f" * 40
         manifest.write_text(json.dumps(record))
-        prev = self.publish("s3", 2, "topic", 70)
         self.publish("s3", 3, "topic", 80)
         summary = (self.root / "public/index.html").read_text()
         self.assertIn(f"diff-cover-{prev}.html", summary)
         self.assertNotIn(f"diff-cover-{record['commit_sha']}.html", summary)
+        report = next((self.root / "public").rglob(f"diff-cover-{prev}.html")).read_text()
+        self.assertNotIn("vs main", report)

@@ -90,7 +90,9 @@ and a readable line percentage.
 Set `diff_cover_file` on a target to make **Diff** and **Vs main** open
 [diff-cover](https://github.com/Bachmann1234/diff_cover) reports on Pages and S3.
 The table still shows the change in overall coverage. The linked report shows which
-changed lines the current tests covered.
+changed lines the current tests covered. Switch between the available comparisons,
+expand individual files or select the uncovered count to jump to the first gap.
+Reports include source snippets from the tested commit, so restrict access accordingly.
 
 1. In the publishing job, install Git and `python3 -m pip install diff-cover==12.0.0`
    (Python 3.11+). From this checkout you can use `python3 -m pip install -r requirements-diff-cover.txt`.

@@ -66,8 +66,8 @@
         [ -n "$value" ] || { echo "ERROR: $name is not set" >&2; exit 1; }
       done
       mkdir -p "$COVERAGE_INDEXER_DIR/scripts" "$COVERAGE_INDEXER_DIR/assets"
-      for file in indexer.py inputs.py s3.py history.py render.py diff_reports.py \
-                  scripts/publish_s3.sh assets/table-sort.js assets/style.css assets/home.css assets/s3.css; do
+      for file in indexer.py inputs.py s3.py history.py render.py diff_reports.py diff_render.py \
+                  scripts/publish_s3.sh assets/table-sort.js assets/style.css assets/home.css assets/s3.css assets/diff.css; do
         encoded_file=$(printf %s "$file" | sed 's|/|%2F|g')
         url="$CI_API_V4_URL/projects/$COVERAGE_INDEXER_PROJECT/repository/files/$encoded_file/raw?ref=$COVERAGE_INDEXER_REF"
         curl -fsSL --header "JOB-TOKEN: $CI_JOB_TOKEN" "$url" -o "$COVERAGE_INDEXER_DIR/$file" 2>/dev/null || {
