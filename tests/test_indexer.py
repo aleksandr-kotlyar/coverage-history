@@ -4,7 +4,6 @@ Every test works on synthetic reports in a temporary directory, without network 
 """
 
 import hashlib
-import importlib.util
 import json
 import os
 import shutil
@@ -16,6 +15,10 @@ from pathlib import Path
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+with mock.patch.object(sys, "path", [str(REPO_ROOT), *sys.path]):
+    import inputs
+    import s3
+
 INDEXER = REPO_ROOT / "indexer.py"
 PUBLISH_SCRIPT = REPO_ROOT / "scripts" / "publish_s3.sh"
 TEMPLATE = REPO_ROOT / "templates" / "s3-publish.gitlab-ci.yml"
@@ -130,14 +133,6 @@ done
 """
 
 
-def load_indexer():
-    spec = importlib.util.spec_from_file_location("coverage_indexer", INDEXER)
-    module = importlib.util.module_from_spec(spec)
-    with mock.patch.object(sys, "path", [str(REPO_ROOT), *sys.path]):
-        spec.loader.exec_module(module)
-    return module
-
-
 def clean_env():
     return {k: v for k, v in os.environ.items() if not k.startswith("CI_") and not k.startswith("COVERAGE_")}
 
@@ -244,9 +239,7 @@ class BranchKeyTest(unittest.TestCase):
         1. Call branch_key() for a branch with slashes and upper case letters.
         Expected result: lower case slug, then 8 hex characters of sha1 of the raw name.
         """
-        indexer = load_indexer()
-
-        key = indexer.branch_key("feature/ABC-123/add-auth")
+        key = s3.branch_key("feature/ABC-123/add-auth")
 
         self.assertEqual(key, BRANCH_KEY)
 
@@ -257,11 +250,9 @@ class BranchKeyTest(unittest.TestCase):
         1. Call branch_key() for feature/foo, feature-foo and feature_foo.
         Expected result: three distinct keys, none of them equal to another.
         """
-        indexer = load_indexer()
-
-        slash = indexer.branch_key("feature/foo")
-        dash = indexer.branch_key("feature-foo")
-        underscore = indexer.branch_key("feature_foo")
+        slash = s3.branch_key("feature/foo")
+        dash = s3.branch_key("feature-foo")
+        underscore = s3.branch_key("feature_foo")
 
         self.assertNotEqual(slash, dash)
         self.assertNotEqual(slash, underscore)
@@ -276,11 +267,10 @@ class CoverageTargetsTest(unittest.TestCase):
         1. Ask the path helpers for a target with the required fields only.
         Expected result: html_dir and summary_file are not set, the helpers point to build/.
         """
-        indexer = load_indexer()
         target = {"app": "dsp", "name": "DSP", "job_name": "dsp_unit_coverage"}
 
-        self.assertEqual(str(indexer.target_html_dir(target)), "build/coverage_html_dsp_unit_coverage")
-        self.assertEqual(str(indexer.target_summary_file(target)), "build/coverage-summary_dsp_unit_coverage.txt")
+        self.assertEqual(str(inputs.target_html_dir(target)), "build/coverage_html_dsp_unit_coverage")
+        self.assertEqual(str(inputs.target_summary_file(target)), "build/coverage-summary_dsp_unit_coverage.txt")
 
     def test_optional_report_locations_override_defaults(self):
         """A target may point to its own HTML report and summary file.
@@ -289,13 +279,12 @@ class CoverageTargetsTest(unittest.TestCase):
         1. Load COVERAGE_TARGETS with html_dir and summary_file.
         Expected result: the helpers return the paths from the target.
         """
-        indexer = load_indexer()
         with mock.patch.dict(os.environ, {"COVERAGE_TARGETS": json.dumps([S3_TARGET])}, clear=True):
-            targets, warnings = indexer.load_coverage_targets_from_env()
+            targets, warnings = inputs.load_coverage_targets_from_env()
 
         self.assertEqual(warnings, [])
-        self.assertEqual(str(indexer.target_html_dir(targets[0])), "build/coverage_html_dsp")
-        self.assertEqual(str(indexer.target_summary_file(targets[0])), "build/coverage-summary_dsp.txt")
+        self.assertEqual(str(inputs.target_html_dir(targets[0])), "build/coverage_html_dsp")
+        self.assertEqual(str(inputs.target_summary_file(targets[0])), "build/coverage-summary_dsp.txt")
 
     def test_non_string_optional_field_is_ignored_with_warning(self):
         """A malformed optional path does not drop the whole target.
@@ -304,10 +293,9 @@ class CoverageTargetsTest(unittest.TestCase):
         1. Load COVERAGE_TARGETS where html_dir is a number.
         Expected result: the target stays valid without html_dir and a warning names the field.
         """
-        indexer = load_indexer()
         raw = json.dumps([{"app": "dsp", "name": "DSP", "job_name": "dsp_unit_coverage", "html_dir": 3}])
         with mock.patch.dict(os.environ, {"COVERAGE_TARGETS": raw}, clear=True):
-            targets, warnings = indexer.load_coverage_targets_from_env()
+            targets, warnings = inputs.load_coverage_targets_from_env()
 
         self.assertEqual(targets[0]["job_name"], "dsp_unit_coverage")
         self.assertNotIn("html_dir", targets[0])
@@ -1248,7 +1236,7 @@ class TemplateScriptTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         files = [
-            "indexer.py", "history.py", "render.py", "scripts/publish_s3.sh",
+            "indexer.py", "inputs.py", "s3.py", "history.py", "render.py", "scripts/publish_s3.sh",
             "assets/table-sort.js", "assets/style.css", "assets/home.css",
         ]
         calls = read_lines(self.log)
@@ -1260,6 +1248,29 @@ class TemplateScriptTest(unittest.TestCase):
             self.assertIn(f"JOB-TOKEN: token-{LEAK}", call)
         self.assertNotIn(LEAK, result.stdout)
         self.assertNotIn(LEAK, result.stderr)
+
+    def test_s3_runs_with_only_the_files_downloaded_by_the_template(self):
+        """The S3 job can generate an upload plan without the Pages module.
+
+        Steps
+        1. Replace the files created by the curl stub with their repository contents.
+        2. Run the downloaded indexer on a synthetic report.
+        Expected result: the job creates a plan without importing code from the checkout.
+        """
+        download = self.run_block()
+        self.assertEqual(download.returncode, 0, download.stderr)
+        for path in self.indexer_dir.rglob("*"):
+            if path.is_file():
+                shutil.copyfile(REPO_ROOT / path.relative_to(self.indexer_dir), path)
+        workspace = make_workspace(self.base, "job")
+
+        result = subprocess.run(
+            [sys.executable, "-E", "-S", str(self.indexer_dir / "indexer.py")],
+            cwd=workspace, env={**clean_env(), **s3_env()}, capture_output=True, text=True,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((workspace / ".coverage-state" / "publish.paths").is_file())
 
     def test_failed_download_reports_the_reason_without_the_host(self):
         """A connection error of curl names the host in its message, the job log does not.

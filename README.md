@@ -31,14 +31,17 @@ Coverage History turns reports from your existing CI jobs into a single static d
 
 ```mermaid
 flowchart TD
-    CI["CI job · HTML report and line coverage"] --> Index
-    Cache["Pages cache · reports and manifests"] -->|Pages| Index
-    Runs["Run metadata downloaded from S3"] -->|S3| Index
-    Index["indexer.py · Load reports and run metadata"] --> History["history.py · Group runs by branch and calculate coverage changes"]
+    Inputs["inputs.py · CI metadata and report paths"] --> Index["indexer.py · Select COVERAGE_LAYOUT"]
+    Index -->|pages| PagesLayout["pages.py · Update the Pages cache"]
+    Index -->|s3| S3Layout["s3.py · Merge run metadata"]
+    Cache["Cached reports and manifests"] --> PagesLayout
+    Runs["Run metadata downloaded from S3"] --> S3Layout
+    PagesLayout --> History["history.py · Group runs and calculate coverage changes"]
+    S3Layout --> History
     History --> Render["render.py · Build standalone HTML pages"]
     Assets["assets/ · CSS and JavaScript"] --> Render
-    Render -->|Pages| Public["public/"] --> Pages["GitLab Pages"]
-    Render -->|S3| Plan["Local files and upload plan"] --> Publish["publish_s3.sh"] --> Bucket["S3 bucket"]
+    Render -->|pages| Public["public/"] --> Pages["GitLab Pages"]
+    Render -->|s3| Plan["Local files and upload plan"] --> Publish["publish_s3.sh"] --> Bucket["S3 bucket"]
 ```
 
 Both layouts use [history.py](history.py) to order runs by numeric pipeline ID.
@@ -144,8 +147,8 @@ A missing HTML report, a summary without `lines XX%` or more than one target fai
 ### Publishing with the CI template
 
 `templates/s3-publish.gitlab-ci.yml` defines the hidden job `.coverage_publish_s3`.
-It uses `CI_JOB_TOKEN` to download `indexer.py`, `history.py`, `render.py`, the files in `assets/` and
-`scripts/publish_s3.sh` from the same GitLab ref. The script reads AWS credentials from
+It uses `CI_JOB_TOKEN` to download the indexer, shared modules, `s3.py`, the files in `assets/`
+and `scripts/publish_s3.sh` from the same GitLab ref. The script reads AWS credentials from
 the `COVERAGE_S3CFG` file variable, downloads earlier run metadata, runs the indexer
 and uploads the files listed in the plan with `s5cmd cp`. It never deletes objects.
 
@@ -199,8 +202,9 @@ Variables of the project (CI/CD settings) and of the job:
 
 ## Local Run
 
-If you copy the generator into another project, keep [history.py](history.py), [render.py](render.py)
-and the [assets directory](assets/) next to [indexer.py](indexer.py).
+If you copy the generator into another project, keep `inputs.py`, `history.py`, `render.py` and
+[assets/](assets/) next to [indexer.py](indexer.py). Include [pages.py](pages.py) for Pages,
+[s3.py](s3.py) for S3, or both for a generator that supports either layout.
 Run it from the directory containing your CI artifacts.
 
 ```bash
