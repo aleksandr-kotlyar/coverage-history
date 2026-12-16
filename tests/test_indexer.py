@@ -1211,24 +1211,25 @@ class TemplateScriptTest(unittest.TestCase):
         env.update(overrides)
         return subprocess.run(["sh", "-c", self.script], cwd=self.base, env=env, capture_output=True, text=True, check=False)
 
-    def test_downloads_both_sources_without_naming_the_request(self):
-        """The download step asks curl for both files and prints nothing about the request.
+    def test_downloads_sources_and_assets_without_naming_the_request(self):
+        """The download step fetches the indexer, publisher and dashboard assets from one ref.
 
         Steps
         1. Run the shell block of the template with the test double of curl.
-        Expected result: exit code 0, both files are in place, curl got the API URL and the
+        Expected result: exit code 0, all files are in place, curl got the API URL and the
         token, the output of the job has no marker.
         """
         result = self.run_block()
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.indexer_dir / "indexer.py").is_file(), True)
-        self.assertEqual((self.indexer_dir / "scripts" / "publish_s3.sh").is_file(), True)
+        files = ["indexer.py", "scripts/publish_s3.sh", "assets/table-sort.js", "assets/style.css", "assets/home.css"]
         calls = read_lines(self.log)
-        self.assertEqual(len(calls), 2)
-        self.assertIn(f"{self.API}/projects/{self.PROJECT}/repository/files/indexer.py/raw?ref=v-test", calls[0])
-        self.assertIn(f"JOB-TOKEN: token-{LEAK}", calls[0])
-        self.assertIn(f"{self.API}/projects/{self.PROJECT}/repository/files/scripts%2Fpublish_s3.sh/raw?ref=v-test", calls[1])
+        self.assertEqual(len(calls), len(files))
+        for path, call in zip(files, calls):
+            self.assertTrue((self.indexer_dir / path).is_file(), path)
+            encoded = path.replace("/", "%2F")
+            self.assertIn(f"{self.API}/projects/{self.PROJECT}/repository/files/{encoded}/raw?ref=v-test", call)
+            self.assertIn(f"JOB-TOKEN: token-{LEAK}", call)
         self.assertNotIn(LEAK, result.stdout)
         self.assertNotIn(LEAK, result.stderr)
 

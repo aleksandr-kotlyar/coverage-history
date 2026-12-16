@@ -24,45 +24,18 @@ PATH_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
 PIPELINE_ID_RE = re.compile(r"^[0-9]+$")
 SHORT_SHA_RE = re.compile(r"^[0-9A-Za-z]+$")
 
-# Client-side sorting for the tables on report pages.
-TABLE_SORT_SCRIPT = """\
-(function(){
-  const table = document.getElementById("__TABLE_ID__");
-  if (!table) return;
-  const tbody = table.tBodies[0];
-  const dirs = {};
-  function valueFromCell(cell, type) {
-    const raw = (cell.innerText || "").trim();
-    if (type === "date") {
-      const t = Date.parse(raw);
-      return Number.isNaN(t) ? -Infinity : t;
-    }
-    return raw.toLowerCase();
-  }
-  table.querySelectorAll("th.sortable").forEach((th, idx) => {
-    th.addEventListener("click", () => {
-      const type = th.dataset.sortType || "string";
-      dirs[idx] = dirs[idx] === "asc" ? "desc" : "asc";
-      const factor = dirs[idx] === "asc" ? 1 : -1;
-      const rows = Array.from(tbody.querySelectorAll("tr"));
-      rows.sort((a, b) => {
-        const av = valueFromCell(a.cells[idx], type);
-        const bv = valueFromCell(b.cells[idx], type);
-        if (av < bv) return -1 * factor;
-        if (av > bv) return 1 * factor;
-        return 0;
-      });
-      rows.forEach(r => tbody.appendChild(r));
-    });
-  });
-})();"""
+ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 
-REPORT_PAGE_CSS = """body{font-family:ui-sans-serif,-apple-system,Segoe UI,Roboto,Arial;margin:24px;background:#0b1220;color:#e6edf7}
-.card{max-width:1200px;margin:0 auto;border:1px solid #25314a;border-radius:14px;padding:20px;background:#111a2b}
-.muted{color:#9fb0c9} a{color:#3ddc97;text-decoration:none;font-weight:700} a:hover{text-decoration:underline}
-.nav{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 14px} .btn{display:inline-block;border:1px solid #25314a;border-radius:10px;padding:8px 12px;background:rgba(17,26,43,.65)}
-table{width:100%;border-collapse:collapse;margin-top:14px} th,td{border-bottom:1px solid #25314a;padding:10px 8px;text-align:left} th{color:#9fb0c9;font-weight:600}
-th.sortable{cursor:pointer}"""
+
+def read_asset(name: str) -> str:
+    return (ASSETS_DIR / name).read_text(encoding="utf-8").rstrip("\n")
+
+
+TABLE_SORT_SCRIPT = read_asset("table-sort.js")
+HOME_PAGE_CSS = read_asset("home.css")
+REPORT_PAGE_CSS = read_asset("style.css")
+# Keep the original Pages history HTML byte-for-byte, including its smaller stylesheet.
+PAGES_HISTORY_CSS = re.sub(r"\.muted\s*\{[^}]*\} *", "", REPORT_PAGE_CSS, count=1)
 
 
 def table_sort_script(table_id: str) -> str:
@@ -303,12 +276,7 @@ def render_unit_page(unit_name: str, nav_targets, rows, default_branch: str):
 <html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
 <title>{unit_name} Coverage</title>
 <style>
-body{{font-family:ui-sans-serif,-apple-system,Segoe UI,Roboto,Arial;margin:24px;background:#0b1220;color:#e6edf7}}
-.card{{max-width:1200px;margin:0 auto;border:1px solid #25314a;border-radius:14px;padding:20px;background:#111a2b}}
-.muted{{color:#9fb0c9}} a{{color:#3ddc97;text-decoration:none;font-weight:700}} a:hover{{text-decoration:underline}}
-.nav{{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 14px}} .btn{{display:inline-block;border:1px solid #25314a;border-radius:10px;padding:8px 12px;background:rgba(17,26,43,.65)}}
-table{{width:100%;border-collapse:collapse;margin-top:14px}} th,td{{border-bottom:1px solid #25314a;padding:10px 8px;text-align:left}} th{{color:#9fb0c9;font-weight:600}}
-th.sortable{{cursor:pointer}}
+{REPORT_PAGE_CSS}
 </style></head><body><div class=\"card\"><h1>{unit_name} Coverage</h1>
 <div class=\"nav\">{''.join(nav_links)}</div>
 <p class=\"muted\">Branches with available coverage reports. Click branch to open the collected report.</p>
@@ -339,12 +307,7 @@ def render_branch_history_page(unit_name: str, branch: str, rows):
 <html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
 <title>{unit_name} Branch History: {branch}</title>
 <style>
-body{{font-family:ui-sans-serif,-apple-system,Segoe UI,Roboto,Arial;margin:24px;background:#0b1220;color:#e6edf7}}
-.card{{max-width:1200px;margin:0 auto;border:1px solid #25314a;border-radius:14px;padding:20px;background:#111a2b}}
-a{{color:#3ddc97;text-decoration:none;font-weight:700}} a:hover{{text-decoration:underline}}
-.nav{{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 14px}} .btn{{display:inline-block;border:1px solid #25314a;border-radius:10px;padding:8px 12px;background:rgba(17,26,43,.65)}}
-table{{width:100%;border-collapse:collapse;margin-top:14px}} th,td{{border-bottom:1px solid #25314a;padding:10px 8px;text-align:left}} th{{color:#9fb0c9;font-weight:600}}
-th.sortable{{cursor:pointer}}
+{PAGES_HISTORY_CSS}
 </style></head><body><div class=\"card\"><h1>{unit_name} Branch History: {branch}</h1>
 <div class=\"nav\"><a class=\"btn\" href=\"../../\">Back to Summary</a></div>
 <table id="history-table"><thead><tr><th class="sortable" data-sort-type="date">Run Date</th><th>Commit</th><th>Pipeline</th><th>Report</th><th>Coverage</th><th>Prev</th><th>Diff</th></tr></thead><tbody>
@@ -361,18 +324,14 @@ def render_home_page(targets):
         f"<a class=\"btn\" href=\"{t['app']}/\">{t['name']} Coverage</a>" for t in targets
     )
     names = "/".join(t["name"] for t in targets)
-    return """<!doctype html>
+    return f"""<!doctype html>
 <html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
 <title>Coverage Home</title>
 <style>
-body{font-family:ui-sans-serif,-apple-system,Segoe UI,Roboto,Arial;margin:24px;background:#0b1220;color:#e6edf7}
-.card{max-width:980px;margin:0 auto;border:1px solid #25314a;border-radius:14px;padding:20px;background:#111a2b}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
-.btn{display:block;text-decoration:none;color:#061018;background:#3ddc97;font-weight:700;padding:12px 14px;border-radius:10px;text-align:center}
-.desc{color:#9fb0c9;margin:6px 0 14px}
+{HOME_PAGE_CSS}
 </style></head><body><div class=\"card\"><h1>Coverage Home</h1>
-<p class=\"desc\">Single Pages deployment with links to """ + names + """ reports.</p>
-<div class=\"grid\">""" + buttons + """</div>
+<p class=\"desc\">Single Pages deployment with links to {names} reports.</p>
+<div class=\"grid\">{buttons}</div>
 </div></body></html>"""
 
 

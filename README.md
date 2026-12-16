@@ -27,6 +27,23 @@ Coverage History turns reports from your existing CI jobs into a single static d
   - all runs for that branch,
   - run date, commit, pipeline, report link, coverage, `Prev/Diff`.
 
+## How it works
+
+```mermaid
+flowchart TD
+    CI["CI job · HTML report and line coverage"] --> Index
+    Cache["Pages cache · reports and manifests"] -->|Pages| Index
+    Runs["Run metadata downloaded from S3"] -->|S3| Index
+    Index["indexer.py · Group runs by branch"] --> History["Calculate coverage changes"]
+    History --> Render["Render dashboard and history pages"]
+    Assets["assets/ · CSS and JavaScript"] --> Render
+    Render -->|Pages| Public["public/"] --> Pages["GitLab Pages"]
+    Render -->|S3| Plan["Local files and upload plan"] --> Publish["publish_s3.sh"] --> Bucket["S3 bucket"]
+```
+
+The indexer embeds the styles and table sorting script in the generated HTML.
+Each dashboard page works on its own, without a separate asset upload or a frontend build.
+
 ## Input Contract
 
 `COVERAGE_TARGETS` must be provided from outside as a JSON array:
@@ -122,11 +139,11 @@ A missing HTML report, a summary without `lines XX%` or more than one target fai
 
 ### Publishing with the CI template
 
-`templates/s3-publish.gitlab-ci.yml` defines the hidden job `.coverage_publish_s3`. It
-downloads `indexer.py` and `scripts/publish_s3.sh` from the indexer project through the
-GitLab API with `CI_JOB_TOKEN`, then runs the publish script: it maps the keys of an s3cfg
-File variable (`COVERAGE_S3CFG`) to AWS credentials, checks the storage for earlier runs,
-runs the indexer and uploads the plan with `s5cmd cp`. Nothing is ever deleted.
+`templates/s3-publish.gitlab-ci.yml` defines the hidden job `.coverage_publish_s3`.
+It uses `CI_JOB_TOKEN` to download `indexer.py`, the files in `assets/` and
+`scripts/publish_s3.sh` from the same GitLab ref. The script reads AWS credentials from
+the `COVERAGE_S3CFG` file variable, downloads earlier run metadata, runs the indexer
+and uploads the files listed in the plan with `s5cmd cp`. It never deletes objects.
 
 The repository holds no name of a bucket, storage or image: the job takes them from CI/CD
 variables, and the job log never shows them. The output of `s5cmd` and the message of `curl`
@@ -177,6 +194,9 @@ Variables of the project (CI/CD settings) and of the job:
 - Do not enable the CI debug trace for the job: it prints every variable.
 
 ## Local Run
+
+Keep the [assets directory](assets/) next to [indexer.py](indexer.py) if you copy the
+generator into another project. Run it from the directory containing your CI artifacts.
 
 ```bash
 export COVERAGE_TARGETS='[
