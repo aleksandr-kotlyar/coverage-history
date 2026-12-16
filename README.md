@@ -85,6 +85,33 @@ The indexer skips invalid targets with a warning and fails if none are valid.
 Pages accepts multiple targets. S3 requires exactly one valid target, an HTML report
 and a readable line percentage.
 
+### Optional coverage of changed lines
+
+Set `diff_cover_file` on a target to make **Diff** and **Vs main** open
+[diff-cover](https://github.com/Bachmann1234/diff_cover) reports on Pages and S3.
+The table still shows the change in overall coverage. The linked report shows which
+changed lines the current tests covered. Switch between the available comparisons,
+expand individual files or select the uncovered count to jump to the first gap.
+Reports include source snippets from the tested commit, so restrict access accordingly.
+
+1. In the publishing job, install Git and `python3 -m pip install diff-cover==12.0.0`
+   (Python 3.11+). From this checkout you can use `python3 -m pip install -r requirements-diff-cover.txt`.
+2. Check out the tested commit at the repository root with both baseline commits
+   available locally. Use `fetch-depth: 0` on GitHub or `GIT_DEPTH: "0"` on GitLab.
+   For a GitHub PR, check out the PR head SHA used by the action.
+3. Pass the current run's LCOV or coverage XML file alongside the normal artifacts.
+   Set `targets` or `COVERAGE_TARGETS` to an array like this one.
+
+```json
+[{"app":"shop","name":"Checkout","job_name":"unit","diff_cover_file":"build/lcov.info"}]
+```
+
+**Diff** compares with the preceding pipeline on the branch. **Vs main** compares
+with the latest published default-branch commit. If the baseline changes, the link
+disappears until a report matches it. If `diff-cover` is absent, publication still
+succeeds even with `diff_cover_file` set. **Diff** and **Vs main** show plain
+numbers for comparisons without a report. Existing reports keep their links.
+
 ## GitHub Actions
 
 Use a Linux runner with Python 3. Replace `YOUR_SHA` with a commit of this repository

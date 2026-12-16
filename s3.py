@@ -8,6 +8,7 @@ import shutil
 import sys
 from pathlib import Path
 
+import diff_reports
 import history
 import render
 from inputs import fail, parse_lines_percent, slugify, target_html_dir, target_summary_file
@@ -85,7 +86,7 @@ def strip_diff(record: dict) -> dict:
     # Derived manifests get neither the diff helpers nor URLs that metadata of earlier runs
     # may still carry: the storage keeps relative paths only.
     return {
-        k: v for k, v in record.items() if k not in ("prev", "diff") and not k.endswith("_url")
+        k: v for k, v in record.items() if k not in ("prev", "diff", "prev_commit") and not k.endswith("_url")
     }
 
 
@@ -146,9 +147,6 @@ def run(coverage_targets, ci):
     shutil.rmtree(run_dir, ignore_errors=True)
     run_dir.mkdir(parents=True)
     shutil.copytree(html_dir, run_dir / "html")
-    write_json(run_dir / "coverage-summary.json", record)
-    (run_dir / "index.html").write_text(render.s3_run(target["name"], record), encoding="utf-8")
-    write_json(public / "manifests" / "runs" / f"{run_key}.json", record)
 
     state = context["state_dir"]
     runs = [
@@ -157,6 +155,10 @@ def run(coverage_targets, ci):
         and r.get("project") == context["project"]
         and r.get("service") == context["service"]
     ]
+    diff_reports.generate(target, record, runs, ci["default_branch"], run_dir)
+    write_json(run_dir / "coverage-summary.json", record)
+    (run_dir / "index.html").write_text(render.s3_run(target["name"], record), encoding="utf-8")
+    write_json(public / "manifests" / "runs" / f"{run_key}.json", record)
     runs.append(record)
     pipeline_base = pipeline_base_url(ci["pipeline_id"])
 

@@ -40,23 +40,34 @@ def fmt_default_run(row):
     return f"{fmt_cov(row.get('coverage'))} (#{pipeline_id})" if pipeline_id else "N/A"
 
 
+def diff_cell(row, report_dir, value, default=None, *, highlight=False):
+    base = history.commit_sha(default) if default is not None else row.get("prev_commit")
+    text = fmt_diff(value)
+    if value is not None and base and base in row.get("diff_bases", []):
+        href = html.escape(f"{report_dir}/diff-cover-{base}.html")
+        text = f'<a class="coverage" href="{href}" title="Coverage of changed lines">{text}</a>'
+    attr = ' class="below-default"' if highlight and value is not None and value < 0 else ""
+    return f"<td{attr}>{text}</td>"
+
+
 def pages_summary(unit_name: str, nav_targets, rows, default_branch: str):
     default, comparisons = history.compare_with_default(rows, default_branch)
     default_cell = fmt_default_run(default)
     lines = []
     for r, vs_default in comparisons:
+        report_dir = f"../{r['report_dir']}"
         lines.append(
             "<tr>"
             f"<td><a href='./branches/{r['slug']}/index.html'>{r['branch']}</a></td>"
             f"<td>{r.get('created_at', 'N/A')}</td>"
             f"<td><a href='{r['commit_url']}'>{r['short']}</a></td>"
             f"<td><a href='{r['pipeline_url']}'>#{r['pipeline_id']}</a></td>"
-            f"<td><a href='../{r['report_dir']}/index.html'>Report</a></td>"
+            f"<td><a href='{report_dir}/index.html'>Report</a></td>"
             f"<td>{fmt_cov(r['coverage'])}</td>"
             f"<td>{fmt_cov(r['prev'])}</td>"
-            f"<td>{fmt_diff(r['diff'])}</td>"
+            f"{diff_cell(r, report_dir, r['diff'])}"
             f"<td>{default_cell}</td>"
-            f"<td>{fmt_diff(vs_default)}</td>"
+            f"{diff_cell(r, report_dir, vs_default, default)}"
             "</tr>"
         )
 
@@ -84,15 +95,16 @@ def pages_summary(unit_name: str, nav_targets, rows, default_branch: str):
 def pages_branch(unit_name: str, branch: str, rows):
     lines = []
     for r in rows:
+        report_dir = f"../../../{r['report_dir']}"
         lines.append(
             "<tr>"
             f"<td>{r.get('created_at', 'N/A')}</td>"
             f"<td><a href='{r['commit_url']}'>{r['short']}</a></td>"
             f"<td><a href='{r['pipeline_url']}'>#{r['pipeline_id']}</a></td>"
-            f"<td><a href='../../../{r['report_dir']}/index.html'>Report</a></td>"
+            f"<td><a href='{report_dir}/index.html'>Report</a></td>"
             f"<td>{fmt_cov(r['coverage'])}</td>"
             f"<td>{fmt_cov(r['prev'])}</td>"
-            f"<td>{fmt_diff(r['diff'])}</td>"
+            f"{diff_cell(r, report_dir, r['diff'])}"
             "</tr>"
         )
     return f"""<!doctype html>
@@ -134,12 +146,6 @@ def link_cell(href: str, text, css_class: str = "") -> str:
 
 def text_cell(text) -> str:
     return f"<td>{html.escape(str(text))}</td>"
-
-
-def default_diff_cell(diff) -> str:
-    if diff is not None and diff < 0:
-        return f'<td class="below-default">{fmt_diff(diff)}</td>'
-    return text_cell(fmt_diff(diff))
 
 
 def fmt_run_date(value) -> str:
@@ -186,7 +192,7 @@ def s3_run_cells(row, run_dir: str, pipeline_base: str) -> str:
         + pipeline
         + link_cell(f"{run_dir}/html/index.html", fmt_cov(row.get("coverage")), css_class="coverage")
         + text_cell(fmt_cov(row.get("prev")))
-        + text_cell(fmt_diff(row.get("diff")))
+        + diff_cell(row, run_dir, row.get("diff"))
     )
 
 
@@ -196,12 +202,13 @@ def s3_summary(name: str, rows, default_branch: str, pipeline_base: str) -> str:
     lines = []
     for r, vs_default in comparisons:
         branch_dir = f"branches/{r['branch_key']}"
+        run_dir = f"{branch_dir}/runs/{r['run_key']}"
         lines.append(
             "<tr>"
             + link_cell(f"{branch_dir}/index.html", r["branch"])
-            + s3_run_cells(r, f"{branch_dir}/runs/{r['run_key']}", pipeline_base)
+            + s3_run_cells(r, run_dir, pipeline_base)
             + text_cell(default_cell)
-            + default_diff_cell(vs_default)
+            + diff_cell(r, run_dir, vs_default, default, highlight=True)
             + "</tr>"
         )
     header = (

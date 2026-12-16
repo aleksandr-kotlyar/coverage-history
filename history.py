@@ -11,6 +11,11 @@ def pipeline_order(record: dict) -> int:
     return int(value) if PIPELINE_ID_RE.match(value) else -1
 
 
+def commit_sha(record):
+    sha = record.get("commit_sha") or record.get("commit")
+    return sha if isinstance(sha, str) else ""
+
+
 def coverage_diff(current, baseline):
     return None if current is None or baseline is None else current - baseline
 
@@ -20,8 +25,12 @@ def annotate_history(rows):
     ordered = sorted(rows, key=pipeline_order, reverse=True)
     history = []
     for i, row in enumerate(ordered):
-        prev = ordered[i + 1].get("coverage") if i + 1 < len(ordered) else None
-        history.append(dict(row, prev=prev, diff=coverage_diff(row.get("coverage"), prev)))
+        previous = ordered[i + 1] if i + 1 < len(ordered) else {}
+        prev = previous.get("coverage")
+        entry = dict(row, prev=prev, diff=coverage_diff(row.get("coverage"), prev))
+        if row.get("diff_bases"):
+            entry["prev_commit"] = commit_sha(previous)
+        history.append(entry)
     return history
 
 
