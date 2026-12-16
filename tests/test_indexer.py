@@ -630,7 +630,16 @@ class S3LayoutTest(WorkspaceTestCase):
         self.assertEqual(service["branches"][0]["latest_run_key"], RUN_KEY)
         self.assertEqual(service["branches"][1]["latest_run_key"], "482990-a1b2c3d4")
         service_page = (feature / "public" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("<td>90.00% (#482990)</td><td>-5.68%</td>", service_page)
+        self.assertIn('<td>90.00% (#482990)</td><td class="below-default">-5.68%</td>', service_page)
+        self.assertEqual(service_page.count('class="below-default"'), 1)
+
+    def test_s3_pages_show_run_time_in_utc(self):
+        public = publish_run(self.base, "run") / "public"
+        branch = public / "branches" / BRANCH_KEY
+        for directory in (public, branch, branch / "runs" / RUN_KEY):
+            page = (directory / "index.html").read_text(encoding="utf-8")
+            self.assertIn("(UTC)</th>", page)
+            self.assertIn("<td>2026-05-14 12:42:48</td>", page)
 
     def test_pages_link_to_each_other_with_relative_paths(self):
         """Service index, branch page and run page are linked relative to their own location.
@@ -653,6 +662,8 @@ class S3LayoutTest(WorkspaceTestCase):
         self.assertNotIn("/latest/", service_page)
         self.assertNotIn("<th>Latest</th>", service_page)
         for page in (service_page, branch_page):
+            self.assertIn("<a class='coverage' href=", page)
+            self.assertNotIn('class="below-default"', page)
             self.assertNotIn("<th>Report</th>", page)
             self.assertNotIn(">run page</a>", page)
         self.assertIn('href="latest/index.html">Latest report</a>', branch_page)
@@ -1252,7 +1263,7 @@ class TemplateScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         files = [
             "indexer.py", "inputs.py", "s3.py", "history.py", "render.py", "scripts/publish_s3.sh",
-            "assets/table-sort.js", "assets/style.css", "assets/home.css",
+            "assets/table-sort.js", "assets/style.css", "assets/home.css", "assets/s3.css",
         ]
         calls = read_lines(self.log)
         self.assertEqual(len(calls), len(files))

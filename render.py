@@ -2,6 +2,7 @@
 
 import html
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 
 import history
@@ -126,12 +127,31 @@ def pages_home(targets):
 </div></body></html>"""
 
 
-def link_cell(href: str, text) -> str:
-    return f"<td><a href='{href}'>{html.escape(str(text))}</a></td>"
+def link_cell(href: str, text, css_class: str = "") -> str:
+    attr = f" class='{css_class}'" if css_class else ""
+    return f"<td><a{attr} href='{href}'>{html.escape(str(text))}</a></td>"
 
 
 def text_cell(text) -> str:
     return f"<td>{html.escape(str(text))}</td>"
+
+
+def default_diff_cell(diff) -> str:
+    if diff is not None and diff < 0:
+        return f'<td class="below-default">{fmt_diff(diff)}</td>'
+    return text_cell(fmt_diff(diff))
+
+
+def fmt_run_date(value) -> str:
+    if not isinstance(value, str):
+        return "N/A"
+    try:
+        created = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return "N/A"
+    if created.tzinfo is not None:
+        created = created.astimezone(timezone.utc)
+    return created.strftime("%Y-%m-%d %H:%M:%S")
 
 
 def render_table_page(title: str, nav_links, intro: str, table_id: str, header: str, rows_html: str) -> str:
@@ -141,6 +161,7 @@ def render_table_page(title: str, nav_links, intro: str, table_id: str, header: 
 <title>{html.escape(title)}</title>
 <style>
 {REPORT_PAGE_CSS}
+{read_asset("s3.css")}
 </style></head><body><div class="card"><h1>{html.escape(title)}</h1>
 <div class="nav">{nav}</div>
 <p class="muted">{intro}</p>
@@ -155,10 +176,10 @@ def render_table_page(title: str, nav_links, intro: str, table_id: str, header: 
 
 def s3_run_cells(row, run_dir: str) -> str:
     return (
-        text_cell(row.get("created_at", "N/A"))
+        text_cell(fmt_run_date(row.get("created_at")))
         + text_cell(row["commit_short_sha"])
         + link_cell(f"{run_dir}/index.html", f"#{row['pipeline_id']}")
-        + link_cell(f"{run_dir}/html/index.html", fmt_cov(row.get("coverage")))
+        + link_cell(f"{run_dir}/html/index.html", fmt_cov(row.get("coverage")), css_class="coverage")
         + text_cell(fmt_cov(row.get("prev")))
         + text_cell(fmt_diff(row.get("diff")))
     )
@@ -175,12 +196,12 @@ def s3_summary(name: str, rows, default_branch: str) -> str:
             + link_cell(f"{branch_dir}/index.html", r["branch"])
             + s3_run_cells(r, f"{branch_dir}/runs/{r['run_key']}")
             + text_cell(default_cell)
-            + text_cell(fmt_diff(vs_default))
+            + default_diff_cell(vs_default)
             + "</tr>"
         )
     header = (
         '<th class="sortable" data-sort-type="string">Branch</th>'
-        '<th class="sortable" data-sort-type="date">Run Date</th>'
+        '<th class="sortable" data-sort-type="string">Run Date (UTC)</th>'
         "<th>Commit</th><th>Pipeline</th>"
         "<th>Coverage</th><th>Prev</th><th>Diff</th>"
         f"<th>{html.escape(default_branch)}</th><th>Vs {html.escape(default_branch)}</th>"
@@ -199,7 +220,7 @@ def s3_summary(name: str, rows, default_branch: str) -> str:
 def s3_branch(name: str, branch: str, rows) -> str:
     lines = ["<tr>" + s3_run_cells(r, f"runs/{r['run_key']}") + "</tr>" for r in rows]
     header = (
-        '<th class="sortable" data-sort-type="date">Run Date</th>'
+        '<th class="sortable" data-sort-type="string">Run Date (UTC)</th>'
         "<th>Commit</th><th>Pipeline</th><th>Coverage</th><th>Prev</th><th>Diff</th>"
     )
     body = "".join(lines) if lines else '<tr><td colspan="6">No runs found.</td></tr>'
@@ -219,7 +240,7 @@ def s3_run(name: str, record: dict) -> str:
         ("Branch", html.escape(f"{record['branch']} ({record['branch_key']})")),
         ("Pipeline", html.escape(f"#{record['pipeline_id']}")),
         ("Commit", html.escape(record["commit_short_sha"])),
-        ("Created", html.escape(record["created_at"])),
+        ("Created (UTC)", fmt_run_date(record.get("created_at"))),
         ("Lines coverage", fmt_cov(record["coverage"])),
     )
     rows = "".join(f"<tr><th>{label}</th><td>{value}</td></tr>" for label, value in fields)
