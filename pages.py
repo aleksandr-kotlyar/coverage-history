@@ -5,6 +5,7 @@ import os
 import shutil
 from pathlib import Path
 
+import diff_reports
 import history
 import render
 from inputs import fail, parse_lines_percent, slugify, target_html_dir, target_summary_file
@@ -57,6 +58,7 @@ def update_with_current_run(target: dict, ci: dict, reports_dir: Path, manifests
             "report_dir": f"{unit}/{slug}/{pipeline_id}",
         }
     )
+    diff_reports.generate(target, rows[-1], rows, ci["default_branch"], dst)
     save_manifest(manifest, rows)
 
 

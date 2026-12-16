@@ -9,7 +9,7 @@ from pathlib import Path
 
 TARGET_REQUIRED_FIELDS = ("app", "name", "job_name")
 # Optional target fields: where the producer job left the HTML report and the summary file.
-TARGET_OPTIONAL_FIELDS = ("html_dir", "summary_file")
+TARGET_OPTIONAL_FIELDS = ("html_dir", "summary_file", "diff_cover_file")
 
 
 def fail(message: str):

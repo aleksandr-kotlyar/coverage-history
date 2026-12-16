@@ -454,6 +454,17 @@ class PagesLayoutTest(WorkspaceTestCase):
 
 
 class S3LayoutTest(WorkspaceTestCase):
+    def test_missing_optional_coverage_file_keeps_the_normal_report(self):
+        workspace = make_workspace(self.base, "missing-diff")
+        targets = json.dumps([dict(S3_TARGET, diff_cover_file="missing.xml")])
+        result = run_indexer(workspace, s3_env(COVERAGE_TARGETS=targets))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("diff coverage skipped", result.stderr)
+        summary = (workspace / "public/index.html").read_text()
+        self.assertIn(f"runs/{RUN_KEY}/html/index.html", summary)
+        self.assertNotIn("diff-cover-", summary)
+
     def test_first_run_creates_the_tree_of_the_ticket(self):
         """The s3 layout publishes a run under branches/<branch-key>/runs/<run-key>/.
 
@@ -1357,7 +1368,7 @@ class TemplateScriptTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         files = [
-            "indexer.py", "inputs.py", "s3.py", "history.py", "render.py", "scripts/publish_s3.sh",
+            "indexer.py", "inputs.py", "s3.py", "history.py", "render.py", "diff_reports.py", "scripts/publish_s3.sh",
             "assets/table-sort.js", "assets/style.css", "assets/home.css", "assets/s3.css",
         ]
         calls = read_lines(self.log)
