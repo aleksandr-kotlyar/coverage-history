@@ -174,18 +174,23 @@ def render_table_page(title: str, nav_links, intro: str, table_id: str, header: 
 </body></html>"""
 
 
-def s3_run_cells(row, run_dir: str) -> str:
+def s3_run_cells(row, run_dir: str, pipeline_base: str) -> str:
+    pipeline_id = str(row["pipeline_id"])
+    label = f"#{pipeline_id}"
+    pipeline = text_cell(label)
+    if pipeline_base and history.PIPELINE_ID_RE.fullmatch(pipeline_id):
+        pipeline = link_cell(pipeline_base + pipeline_id, label)
     return (
         text_cell(fmt_run_date(row.get("created_at")))
         + text_cell(row["commit_short_sha"])
-        + link_cell(f"{run_dir}/index.html", f"#{row['pipeline_id']}")
+        + pipeline
         + link_cell(f"{run_dir}/html/index.html", fmt_cov(row.get("coverage")), css_class="coverage")
         + text_cell(fmt_cov(row.get("prev")))
         + text_cell(fmt_diff(row.get("diff")))
     )
 
 
-def s3_summary(name: str, rows, default_branch: str) -> str:
+def s3_summary(name: str, rows, default_branch: str, pipeline_base: str) -> str:
     default, comparisons = history.compare_with_default(rows, default_branch)
     default_cell = fmt_default_run(default)
     lines = []
@@ -194,7 +199,7 @@ def s3_summary(name: str, rows, default_branch: str) -> str:
         lines.append(
             "<tr>"
             + link_cell(f"{branch_dir}/index.html", r["branch"])
-            + s3_run_cells(r, f"{branch_dir}/runs/{r['run_key']}")
+            + s3_run_cells(r, f"{branch_dir}/runs/{r['run_key']}", pipeline_base)
             + text_cell(default_cell)
             + default_diff_cell(vs_default)
             + "</tr>"
@@ -210,15 +215,15 @@ def s3_summary(name: str, rows, default_branch: str) -> str:
     return render_table_page(
         f"{name} Coverage",
         [],
-        "Latest pipeline per branch. Select a branch for its history, a pipeline for details, or a percentage for the coverage report.",
+        "Latest pipeline per branch. Select a branch for its history or a coverage percentage for the HTML report.",
         "summary-table",
         header,
         body,
     )
 
 
-def s3_branch(name: str, branch: str, rows) -> str:
-    lines = ["<tr>" + s3_run_cells(r, f"runs/{r['run_key']}") + "</tr>" for r in rows]
+def s3_branch(name: str, branch: str, rows, pipeline_base: str) -> str:
+    lines = ["<tr>" + s3_run_cells(r, f"runs/{r['run_key']}", pipeline_base) + "</tr>" for r in rows]
     header = (
         '<th class="sortable" data-sort-type="string">Run Date (UTC)</th>'
         "<th>Commit</th><th>Pipeline</th><th>Coverage</th><th>Prev</th><th>Diff</th>"
@@ -227,7 +232,7 @@ def s3_branch(name: str, branch: str, rows) -> str:
     return render_table_page(
         f"{name} Branch History: {branch}",
         [("Back to Summary", "../../index.html"), ("Latest report", "latest/index.html")],
-        "Select a pipeline for details or its coverage percentage for the HTML report.",
+        "Select a coverage percentage for the HTML report.",
         "history-table",
         header,
         body,
@@ -250,7 +255,7 @@ def s3_run(name: str, record: dict) -> str:
 <style>
 {REPORT_PAGE_CSS}
 </style></head><body><div class="card"><h1>{html.escape(title)}</h1>
-<div class="nav"><a class="btn" href="html/index.html">Open coverage report</a><a class="btn" href="../../index.html">Branch history</a><a class="btn" href="../../../index.html">{html.escape(name)} coverage</a></div>
+<div class="nav"><a class="btn" href="html/index.html">Open coverage report</a><a class="btn" href="../../index.html">Branch history</a><a class="btn" href="../../../../index.html">{html.escape(name)} coverage</a></div>
 <table><tbody>
 {rows}
 </tbody></table></div>
@@ -265,5 +270,5 @@ def s3_latest(name: str, record: dict) -> str:
 <html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0; url={report_href}">
 <title>{html.escape(title)}</title></head><body>
 <p>Latest coverage report of branch <code>{html.escape(record['branch'])}</code>: run {html.escape(record['run_key'])}, pipeline #{html.escape(record['pipeline_id'])}, lines {fmt_cov(record["coverage"])}.</p>
-<p><a href="{report_href}">Open coverage report</a> or <a href="../runs/{record['run_key']}/index.html">the run summary</a>.</p>
+<p><a href="{report_href}">Open coverage report</a>.</p>
 </body></html>"""
