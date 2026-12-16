@@ -7,8 +7,10 @@ run from one static dashboard. No database or application server required.
 ![S3 dashboard showing coverage for feature/express, main and fix/tax](docs/coverage-dashboard.png)
 
 In this example, `feature/express` went from 76% to 84%. That's **8 percentage points**
-above its previous run and **4 points** above `main`. Click a branch to see its history
-or **latest** to open its newest HTML report. [Try it locally](#try-it-locally).
+above its previous run and **4 points** above `main`. Click **feature/express** for
+the branch history, **#105** for the pipeline summary, or **84.00%** for its HTML
+report. On the branch page, **Latest report** always opens the newest report.
+[Try it locally](#try-it-locally).
 
 ## Hosting and integrations
 
