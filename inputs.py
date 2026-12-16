@@ -96,12 +96,15 @@ def read_ci_context() -> dict:
     # COVERAGE_BRANCH overrides CI_COMMIT_REF_NAME: in merge request pipelines the latter is
     # refs/merge-requests/<iid>/head, not the source branch.
     commit = os.environ.get("CI_COMMIT_SHA", "")
+    project_url = os.environ.get("CI_PROJECT_URL", "")
+    pipeline_id = os.environ.get("CI_PIPELINE_ID", "0")
     return {
-        "project_url": os.environ.get("CI_PROJECT_URL", ""),
+        "commit_url": os.environ.get("CI_COMMIT_URL") or f"{project_url}/-/commit/{commit}",
+        "pipeline_url": os.environ.get("CI_PIPELINE_URL") or f"{project_url}/-/pipelines/{pipeline_id}",
         "branch": os.environ.get("COVERAGE_BRANCH") or os.environ.get("CI_COMMIT_REF_NAME", "unknown"),
         "commit": commit,
         "short": os.environ.get("CI_COMMIT_SHORT_SHA", commit[:8] if commit else ""),
-        "pipeline_id": os.environ.get("CI_PIPELINE_ID", "0"),
+        "pipeline_id": pipeline_id,
         "created_at": normalize_created_at(os.environ.get("CI_PIPELINE_CREATED_AT", "")),
         "default_branch": os.environ.get("CI_DEFAULT_BRANCH", "master"),
     }

@@ -1,0 +1,42 @@
+name: Coverage History for GitHub Pages
+description: Build a coverage dashboard, upload a Pages artifact and optionally deploy it.
+inputs:
+  targets:
+    description: JSON array of coverage targets with app, name and job_name.
+    required: true
+  deploy:
+    description: Set to true in a trusted job with Pages deployment permissions.
+    default: 'false'
+  cache-key:
+    description: Cache prefix for this dashboard.
+    default: coverage-history-pages-v1
+outputs:
+  page-url:
+    description: URL of the deployed Pages site, empty for an artifact-only run.
+    value: ${{ steps.deploy.outputs.page_url }}
+runs:
+  using: composite
+  steps:
+    - name: Restore history and save the updated cache on success
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        path: .pages-cache
+        key: ${{ inputs.cache-key }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: ${{ inputs.cache-key }}-
+    - name: Build the coverage site
+      id: build
+      shell: bash
+      env:
+        COVERAGE_LAYOUT: pages
+        COVERAGE_TARGETS: ${{ inputs.targets }}
+        CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        CI_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      run: sh "$GITHUB_ACTION_PATH/../../scripts/github.sh"
+    - name: Upload the coverage site
+      uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+      with:
+        path: ${{ steps.build.outputs.site }}
+    - name: Deploy to GitHub Pages
+      if: inputs.deploy == 'true'
+      id: deploy
+      uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5

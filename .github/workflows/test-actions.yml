@@ -1,0 +1,43 @@
+name: Test coverage actions
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Make a report and install the local s5cmd test double
+        run: |
+          mkdir -p build/coverage_html_unit
+          echo '<h1>Unit tests</h1>' > build/coverage_html_unit/index.html
+          echo 'lines 84%' > build/coverage-summary_unit.txt
+          mkdir "$RUNNER_TEMP/bin"
+          PYTHONPATH=tests python3 -c 'from test_indexer import S5CMD_STUB; print(S5CMD_STUB)' > "$RUNNER_TEMP/bin/s5cmd"
+          chmod +x "$RUNNER_TEMP/bin/s5cmd"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - uses: ./actions/pages
+        with:
+          targets: '[{"app":"shop","name":"Checkout","job_name":"unit"}]'
+          cache-key: coverage-smoke
+      - uses: ./actions/s3
+        env:
+          S5CMD_STUB_LOG: ${{ runner.temp }}/calls
+          S5CMD_STUB_ENV: ${{ runner.temp }}/stub-env
+          S5CMD_STUB_BUCKET: ${{ runner.temp }}/bucket
+        with:
+          targets: '[{"app":"shop","name":"Checkout","job_name":"unit"}]'
+          service: unit
+          bucket: test-bucket
+          s3cfg: |
+            access_key = example
+            secret_key = example
+            host_base = storage.invalid
+      - name: Check links, upload destination and secret file cleanup
+        run: |
+          grep -F "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" .pages-cache/manifests/shop.json
+          grep -F "s3://test-bucket/coverage/$GITHUB_REPOSITORY/unit/index.html" "$RUNNER_TEMP/calls"
+          test -z "$(find "$RUNNER_TEMP" -name 'coverage-s3cfg.*' -print -quit)"
