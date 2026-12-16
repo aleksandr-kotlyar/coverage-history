@@ -108,8 +108,9 @@ Reports include source snippets from the tested commit, so restrict access accor
 
 **Diff** compares with the preceding pipeline on the branch. **Vs main** compares
 with the latest published default-branch commit. If the baseline changes, the link
-disappears until a report matches it. Missing tools, history or input files leave
-the normal report available. Omit `diff_cover_file` to run without Git or diff-cover.
+disappears until a report matches it. If `diff-cover` is absent, publication still
+succeeds even with `diff_cover_file` set. **Diff** and **Vs main** show plain
+numbers for comparisons without a report. Existing reports keep their links.
 
 ## GitHub Actions
 

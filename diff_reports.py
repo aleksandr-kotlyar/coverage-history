@@ -51,8 +51,10 @@ def generate(target, current, rows, default_branch, destination):
     source = target.get("diff_cover_file")
     if not source or current.get("coverage") is None:
         return
-    if not Path(source).is_file() or not shutil.which("diff-cover") or not shutil.which("git"):
-        print("WARNING: diff coverage skipped. Check diff_cover_file, diff-cover and git.", file=sys.stderr)
+    if not Path(source).is_file():
+        print("WARNING: diff coverage skipped. Check diff_cover_file.", file=sys.stderr)
+        return
+    if not shutil.which("diff-cover") or not shutil.which("git"):
         return
 
     head = history.commit_sha(current)

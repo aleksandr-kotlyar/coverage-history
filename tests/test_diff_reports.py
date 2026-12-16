@@ -13,8 +13,8 @@ from pathlib import Path
 INDEXER = Path(__file__).resolve().parents[1] / "indexer.py"
 
 
-@unittest.skipUnless(shutil.which("diff-cover") and shutil.which("git"), "requires diff-cover and git")
-class DiffReportsTest(unittest.TestCase):
+@unittest.skipUnless(shutil.which("git"), "requires git")
+class DiffWorkspace(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -30,7 +30,7 @@ class DiffReportsTest(unittest.TestCase):
             cwd=self.root, text=True,
         ).strip()
 
-    def publish(self, layout, pipeline, branch, coverage):
+    def publish(self, layout, pipeline, branch, coverage, **overrides):
         (self.root / "shop.py").write_text("".join(f"x = {i}\n" for i in range(pipeline)))
         self.git("add", "shop.py")
         self.git("commit", "-qm", str(pipeline))
@@ -43,12 +43,45 @@ class DiffReportsTest(unittest.TestCase):
                        "app": "shop", "name": "Shop", "job_name": "unit", "html_dir": "html",
                        "summary_file": "summary.txt", "diff_cover_file": "lcov.info",
                    }]))
+        env.update(overrides)
         subprocess.run([sys.executable, INDEXER], env=env, cwd=self.root, check=True, stdout=subprocess.DEVNULL)
         if layout == "s3":
             shutil.copytree(self.root / "public/manifests/runs", self.root / ".coverage-state/manifests/runs",
                             dirs_exist_ok=True)
         return sha
 
+
+class WithoutDiffCoverTest(DiffWorkspace):
+    def check_layout(self, layout):
+        # Keep Git and the LCOV file available, even when the runner has diff-cover installed.
+        tools = self.root / "bin"
+        tools.mkdir()
+        (tools / "git").symlink_to(shutil.which("git"))
+        for pipeline, branch, coverage in [(1, "main", 90), (2, "topic", 70), (3, "topic", 80)]:
+            self.publish(layout, pipeline, branch, coverage, PATH=str(tools),
+                         CI_PIPELINE_URL=f"https://gitlab.example/shop/-/pipelines/{pipeline}")
+
+        root = self.root / ("public/shop" if layout == "pages" else "public")
+        summary = (root / "index.html").read_text()
+        branch = next(root.glob("branches/topic*/index.html")).read_text()
+        self.assertIn(">topic</a>", summary)
+        self.assertRegex(summary, r'<td(?: class="below-default")?>-10\.00%</td>')
+        for page in (summary, branch):
+            self.assertIn("<td>+10.00%</td>", page)
+            self.assertNotIn("diff-cover-", page)
+            self.assertIn("https://gitlab.example/shop/-/pipelines/3", page)
+            self.assertIn(">80.00%</a>" if layout == "s3" else ">Report</a>", page)
+        self.assertFalse(list(root.rglob("diff-cover-*.html")))
+
+    def test_s3_without_diff_cover(self):
+        self.check_layout("s3")
+
+    def test_pages_without_diff_cover(self):
+        self.check_layout("pages")
+
+
+@unittest.skipUnless(shutil.which("diff-cover"), "requires diff-cover")
+class DiffReportsTest(DiffWorkspace):
     def check_layout(self, layout):
         main = self.publish(layout, 1, "main", 90)
         prev = self.publish(layout, 2, "topic", 70)
