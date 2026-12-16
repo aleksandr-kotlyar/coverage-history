@@ -1,0 +1,327 @@
+"""Checks scripts/publish_s3.sh with the real s5cmd binary and a fake S3 on 127.0.0.1.
+
+Run: python3 tests/check_publish_with_s5cmd.py
+
+Nothing leaves the machine: the storage is an in-process HTTP server on the loopback
+interface, no bucket and no real credentials are used. The file name does not start with
+"test", so `python3 -m unittest discover -s tests` does not pick it up.
+"""
+
+import hashlib
+import hmac
+import importlib.util
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = REPO_ROOT / "scripts" / "publish_s3.sh"
+# The s3cfg of the check: a secret with "=", the endpoint of the fake storage, the region.
+S3CFG = "access_key = {access}\nsecret_key = {secret}\nhost_base = {host}\nuse_https = False\nbucket_location = {region}\n"
+ACCESS_KEY = "TESTKEY123"
+# The secret key contains "=" on purpose: its value starts after the first "=" of the line.
+SECRET_KEY = "abc=def/ghi="
+
+
+def load_test_module():
+    spec = importlib.util.spec_from_file_location("test_indexer", REPO_ROOT / "tests" / "test_indexer.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+T = load_test_module()
+S3_NS = "http://s3.amazonaws.com/doc/2006-03-01/"
+XML_ERROR = '<?xml version="1.0"?><Error><Code>{code}</Code><Message>{message}</Message></Error>'
+
+
+def xml_response(tag, inner):
+    return f'<?xml version="1.0"?><{tag} xmlns="{S3_NS}">{inner}</{tag}>'.encode("utf-8")
+
+
+class FakeS3:
+    """In-memory S3 on 127.0.0.1: lists, downloads and stores objects, records every request."""
+
+    def __init__(self):
+        self.objects = {}
+        self.requests = []
+        self.fail_listing = False
+        self.lock = threading.Lock()
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def reply(self, status, body, content_type="application/xml"):
+                self.send_response(status)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def handle_request(self):
+                payload = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                url = urlsplit(self.path)
+                query = dict(parse_qsl(url.query, keep_blank_values=True))
+                fake.requests.append(
+                    {
+                        "method": self.command,
+                        "path": url.path,
+                        "query": query,
+                        "raw_query": url.query,
+                        "headers": self.headers,
+                        "payload": payload,
+                    }
+                )
+                parts = url.path.lstrip("/").split("/", 1)
+                key = parts[1] if len(parts) > 1 else ""
+                if "list-type" in query:
+                    if fake.fail_listing:
+                        return self.reply(403, XML_ERROR.format(code="AccessDenied", message="denied").encode("utf-8"))
+                    prefix = query.get("prefix", "")
+                    with fake.lock:
+                        keys = sorted(k for k in fake.objects if k.startswith(prefix))
+                    contents = "".join(
+                        f"<Contents><Key>{k}</Key><Size>{len(fake.objects[k])}</Size><ETag>&quot;d41d&quot;</ETag></Contents>" for k in keys
+                    )
+                    body = xml_response(
+                        "ListBucketResult",
+                        f"<Name>{parts[0]}</Name><Prefix>{prefix}</Prefix><KeyCount>{len(keys)}</KeyCount>"
+                        f"<MaxKeys>1000</MaxKeys><IsTruncated>false</IsTruncated>{contents}",
+                    )
+                    return self.reply(200, body)
+                if self.command == "PUT":
+                    with fake.lock:
+                        fake.objects[key] = payload
+                    return self.reply(200, b"")
+                with fake.lock:
+                    body = fake.objects.get(key)
+                if body is None:
+                    return self.reply(404, XML_ERROR.format(code="NoSuchKey", message="The specified key does not exist.").encode("utf-8"))
+                return self.reply(200, body, "application/octet-stream")
+
+            do_GET = do_PUT = do_HEAD = do_POST = handle_request
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    @property
+    def host(self):
+        return f"127.0.0.1:{self.server.server_address[1]}"
+
+    def start(self):
+        self.thread.start()
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join()
+
+    def methods(self):
+        return [request["method"] for request in self.requests]
+
+    def uploaded_keys(self):
+        return [request["path"].lstrip("/") for request in self.requests if request["method"] == "PUT"]
+
+    def object(self, key):
+        return self.objects[key]
+
+
+def signing_key(secret, date, region):
+    key = ("AWS4" + secret).encode("utf-8")
+    for part in (date, region, "s3", "aws4_request"):
+        key = hmac.new(key, part.encode("utf-8"), hashlib.sha256).digest()
+    return key
+
+
+def request_is_signed_with(request, secret, region):
+    """Recomputes the SigV4 signature of a request with the given secret key."""
+    authorization = request["headers"].get("Authorization", "")
+    match = re.fullmatch(
+        r"AWS4-HMAC-SHA256 Credential=([^/]+)/(\d{8})/([^/]+)/s3/aws4_request, SignedHeaders=([^,]+), Signature=([0-9a-f]+)",
+        authorization,
+    )
+    if not match:
+        return False
+    scope_date, scope_region, signed_headers, signature = match.group(2), match.group(3), match.group(4), match.group(5)
+    headers = [name.strip() for name in signed_headers.split(";")]
+    canonical_headers = "".join(f"{name}:{' '.join(request['headers'][name].split())}\n" for name in headers)
+    query = "&".join(sorted(request["raw_query"].split("&"))) if request["raw_query"] else ""
+    payload_hash = request["headers"].get("x-amz-content-sha256", hashlib.sha256(request["payload"]).hexdigest())
+    canonical_request = "\n".join([request["method"], request["path"], query, canonical_headers, signed_headers, payload_hash])
+    amz_date = request["headers"]["x-amz-date"]
+    string_to_sign = "\n".join(
+        ["AWS4-HMAC-SHA256", amz_date, f"{scope_date}/{scope_region}/s3/aws4_request", hashlib.sha256(canonical_request.encode("utf-8")).hexdigest()]
+    )
+    expected = hmac.new(signing_key(secret, scope_date, scope_region), string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature) and scope_region == region
+
+
+class PublishWithRealS5cmd(unittest.TestCase):
+    def setUp(self):
+        if not shutil.which("s5cmd"):
+            self.skipTest("s5cmd is not installed")
+        self.base = Path(tempfile.mkdtemp(prefix="coverage-indexer-s5cmd-"))
+        self.addCleanup(shutil.rmtree, self.base, ignore_errors=True)
+        self.fake = FakeS3()
+        self.fake.start()
+        self.addCleanup(self.fake.stop)
+        self.s3cfg = self.base / "s3cfg"
+        self.s3cfg.write_text(
+            S3CFG.format(access=ACCESS_KEY, secret=SECRET_KEY, host=self.fake.host, region=T.REGION),
+            encoding="utf-8",
+        )
+
+    def publish(self, name, pipeline_id=T.PIPELINE_ID):
+        workspace = T.make_workspace(self.base, name)
+        env = {
+            **T.clean_env(),
+            **T.ci_env(pipeline_id=pipeline_id),
+            "HOME": str(self.base / "home"),
+            "COVERAGE_BUCKET": T.BUCKET,
+            "COVERAGE_LAYOUT": "s3",
+            "COVERAGE_SERVICE": "dsp",
+            "COVERAGE_S3_PREFIX": "coverage",
+            "COVERAGE_INDEXER_DIR": str(REPO_ROOT),
+            "COVERAGE_S3CFG": str(self.s3cfg),
+            "COVERAGE_TARGETS": json.dumps([T.S3_TARGET]),
+        }
+        return subprocess.run(["sh", str(SCRIPT)], cwd=workspace, env=env, capture_output=True, text=True, check=False)
+
+    def test_cli_has_the_flags_the_script_uses(self):
+        """The script relies on --endpoint-url and on nothing that s5cmd does not define.
+
+        Steps
+        1. Read `s5cmd --help`.
+        Expected result: --endpoint-url is defined, a path style flag is not.
+        """
+        help_text = subprocess.run(["s5cmd", "--help"], capture_output=True, text=True, check=True).stdout
+
+        self.assertIn("--endpoint-url value", help_text)
+        self.assertIsNone(re.search(r"path-style", help_text))
+        self.assertNotIn("path-style", SCRIPT.read_text(encoding="utf-8"))
+
+    def test_first_run_of_a_service_uploads_the_whole_plan(self):
+        """The first run sees an empty prefix, skips the download and uploads the plan.
+
+        Steps
+        1. Run publish_s3.sh against the empty fake storage.
+        Expected result: exit code 0, one listing, no download, PUT requests for the run,
+        the metadata, the pages and latest/ last, the bucket addressed in the path.
+        """
+        result = self.publish("first")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("No previous run metadata", result.stdout)
+        self.assertEqual(self.fake.methods()[0], "GET")
+        self.assertEqual(self.fake.requests[0]["query"].get("prefix"), f"{T.SERVICE_ROOT}/manifests/runs/")
+        self.assertEqual([m for m in self.fake.methods() if m not in ("GET", "PUT")], [])
+        self.assertEqual(self.fake.methods()[-1], "PUT")
+        uploaded = self.fake.uploaded_keys()
+        self.assertEqual(len(uploaded), 10)
+        self.assertTrue(uploaded[0].startswith(f"{T.BUCKET}/{T.SERVICE_ROOT}/branches/{T.BRANCH_KEY}/runs/{T.RUN_KEY}/"))
+        self.assertEqual(uploaded[-1], f"{T.BUCKET}/{T.SERVICE_ROOT}/branches/{T.BRANCH_KEY}/latest/index.html")
+        self.assertIn(f"{T.BUCKET}/{T.SERVICE_ROOT}/manifests/runs/{T.RUN_KEY}.json", uploaded)
+        self.assertIn(f"{T.BUCKET}/{T.SERVICE_ROOT}/index.html", uploaded)
+        # The real CLI names the bucket in every error line and the endpoint when it is
+        # unreachable: the job log gets the operation and the exit code only.
+        self.assertNotIn("failed", result.stdout + result.stderr)
+        self.assertIn("Upload finished.", result.stdout)
+        self.assertNotIn(T.BUCKET, result.stdout)
+        self.assertNotIn(T.BUCKET, result.stderr)
+        self.assertNotIn(self.fake.host, result.stdout)
+        self.assertNotIn(self.fake.host, result.stderr)
+        self.assertNotIn("TESTKEY123", result.stdout + result.stderr)
+        self.assertNotIn(SECRET_KEY, result.stdout + result.stderr)
+
+    def test_second_run_downloads_the_history_and_signs_with_the_complete_secret_key(self):
+        """A later run reads the metadata uploaded before; the key with "=" is used as a whole.
+
+        Steps
+        1. Publish run 482991.
+        2. Publish run 482992 of the same branch.
+        Expected result: the second run downloads the metadata of the first one, its
+        branch manifest lists both runs, every signed request verifies with the complete
+        secret key and fails to verify with the key cut at the first "=".
+        """
+        first = self.publish("first")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.fake.requests.clear()
+
+        second = self.publish("second", pipeline_id="482992")
+
+        self.assertEqual(second.returncode, 0, second.stderr)
+        # The probe listing, the listing of the download, then the download itself.
+        self.assertEqual(self.fake.methods()[:3], ["GET", "GET", "GET"])
+        self.assertEqual(self.fake.requests[0]["query"].get("prefix"), f"{T.SERVICE_ROOT}/manifests/runs/")
+        self.assertEqual(self.fake.requests[2]["path"], f"/{T.BUCKET}/{T.SERVICE_ROOT}/manifests/runs/{T.RUN_KEY}.json")
+        manifest = json.loads(self.fake.object(f"{T.SERVICE_ROOT}/manifests/branches/{T.BRANCH_KEY}.json"))
+        self.assertEqual([run["run_key"] for run in manifest["runs"]], ["482992-a1b2c3d4", T.RUN_KEY])
+        signed = [request for request in self.fake.requests if "Authorization" in request["headers"]]
+        self.assertGreater(len(signed), 5)
+        self.assertEqual([r for r in signed if not request_is_signed_with(r, SECRET_KEY, T.REGION)], [])
+        self.assertEqual([r for r in signed if request_is_signed_with(r, SECRET_KEY.split("=")[0], T.REGION)], [])
+        self.assertNotIn(T.BUCKET, second.stdout + second.stderr)
+        self.assertNotIn(self.fake.host, second.stdout + second.stderr)
+
+    def test_failed_listing_stops_the_job_before_any_upload(self):
+        """A listing refused by the storage stops the job with nothing uploaded.
+
+        Steps
+        1. Run publish_s3.sh while the fake storage answers 403 to the listing.
+        Expected result: exit code 1, the job log names the failed listing with the exit
+        code and carries no word of the s5cmd message, no PUT request.
+        """
+        self.fake.fail_listing = True
+
+        result = self.publish("denied")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Listing of the metadata of earlier runs: failed, s5cmd exit code 1", result.stderr)
+        self.assertNotIn("AccessDenied", result.stderr)
+        self.assertIn(f"ERROR: cannot list the metadata of earlier runs, the job stops to keep the published history and latest intact", result.stderr)
+        self.assertNotIn(T.BUCKET, result.stdout + result.stderr)
+        self.assertNotIn(self.fake.host, result.stdout + result.stderr)
+        self.assertEqual(self.fake.uploaded_keys(), [])
+
+    def test_unreachable_endpoint_leaves_no_address_in_the_job_log(self):
+        """The message of s5cmd for an unreachable endpoint names the host and the bucket.
+
+        Steps
+        1. Run publish_s3.sh while the endpoint of the s3cfg is a closed port.
+        Expected result: exit code 1, the job log names the failed listing, without the
+        endpoint and without the bucket.
+        """
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            closed_endpoint = f"127.0.0.1:{probe.getsockname()[1]}"
+        self.s3cfg.write_text(
+            S3CFG.format(access=ACCESS_KEY, secret=SECRET_KEY, host=closed_endpoint, region=T.REGION),
+            encoding="utf-8",
+        )
+
+        result = self.publish("unreachable")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Listing of the metadata of earlier runs: failed, s5cmd exit code 1", result.stderr)
+        self.assertIn("ERROR: cannot list the metadata of earlier runs", result.stderr)
+        self.assertNotIn(closed_endpoint, result.stdout)
+        self.assertNotIn(closed_endpoint, result.stderr)
+        self.assertNotIn(T.BUCKET, result.stdout)
+        self.assertNotIn(T.BUCKET, result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
