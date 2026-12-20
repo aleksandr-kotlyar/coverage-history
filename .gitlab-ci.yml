@@ -9,7 +9,6 @@ test:
   stage: test
   image: python:3.12
   script:
-    - python -m pip install -r requirements-diff-cover.txt
     - python -m unittest discover -s tests
 
 publish-component:

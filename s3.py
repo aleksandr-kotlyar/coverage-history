@@ -86,7 +86,7 @@ def strip_diff(record: dict) -> dict:
     # Derived manifests get neither the diff helpers nor URLs that metadata of earlier runs
     # may still carry: the storage keeps relative paths only.
     return {
-        k: v for k, v in record.items() if k not in ("prev", "diff", "prev_commit") and not k.endswith("_url")
+        k: v for k, v in record.items() if k not in ("prev", "diff", "prev_commit", "prev_pipeline") and not k.endswith("_url")
     }
 
 
@@ -128,8 +128,6 @@ def run(coverage_targets, ci):
 
     html_dir = target_html_dir(target)
     summary_file = target_summary_file(target)
-    if not (html_dir / "index.html").exists():
-        fail(f"HTML coverage report not found: {html_dir / 'index.html'}")
     if not summary_file.exists():
         fail(f"coverage summary not found: {summary_file}")
     coverage = parse_lines_percent(summary_file)
@@ -146,7 +144,11 @@ def run(coverage_targets, ci):
     run_dir = public / "branches" / key / "runs" / run_key
     shutil.rmtree(run_dir, ignore_errors=True)
     run_dir.mkdir(parents=True)
-    shutil.copytree(html_dir, run_dir / "html")
+    if (html_dir / "index.html").is_file():
+        shutil.copytree(html_dir, run_dir / "html")
+    else:
+        record["report_path"] = None
+        record["has_report"] = False
 
     state = context["state_dir"]
     runs = [
@@ -155,7 +157,7 @@ def run(coverage_targets, ci):
         and r.get("project") == context["project"]
         and r.get("service") == context["service"]
     ]
-    diff_reports.generate(target, record, runs, ci["default_branch"], run_dir)
+    diff_reports.publish(target, record, runs, ci["default_branch"], run_dir)
     write_json(run_dir / "coverage-summary.json", record)
     (run_dir / "index.html").write_text(render.s3_run(target["name"], record), encoding="utf-8")
     write_json(public / "manifests" / "runs" / f"{run_key}.json", record)
@@ -229,7 +231,8 @@ def run(coverage_targets, ci):
     for local, remote in plan:
         print(f"Coverage publish: {public}/{local} -> {remote}")
     print(f"Coverage report page:  {record['run_page_path']}")
-    print(f"Coverage HTML report:  {record['report_path']}")
+    if record["report_path"]:
+        print(f"Coverage HTML report:  {record['report_path']}")
     print(f"Coverage branch page:  {root}/branches/{key}/index.html")
     if update_latest:
         print(f"Coverage latest page:  {root}/branches/{key}/latest/index.html")
