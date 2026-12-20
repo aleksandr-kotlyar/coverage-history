@@ -24,7 +24,7 @@ spec:
         - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 ---
 include:
-  - local: /templates/s3-publish.gitlab-ci.yml
+  - local: /ci/s3-publish.gitlab-ci.yml
 
 "coverage-s3-$[[ inputs.service ]]":
   extends: .coverage_publish_s3
