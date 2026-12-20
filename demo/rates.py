@@ -12,3 +12,9 @@ def standard_rate(subtotal):
     if subtotal >= 50:
         return 0
     return 5
+
+
+def insurance_rate(subtotal):
+    if subtotal > 200:
+        return 8
+    return 3

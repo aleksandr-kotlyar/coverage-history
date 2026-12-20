@@ -16,6 +16,14 @@ class ShippingTest(unittest.TestCase):
     def test_insured_express(self):
         self.assertEqual(shipping(50, express=True, insured=True), 15)
 
+    def test_pickup_excludes_insurance(self):
+        with self.assertRaisesRegex(ValueError, "insurance"):
+            shipping(20, pickup=True, insured=True)
+
+    def test_negative_subtotal(self):
+        with self.assertRaisesRegex(ValueError, "Negative subtotal"):
+            shipping(-1)
+
     def test_weekend_delivery(self):
         self.assertEqual(shipping(50, express=True, weekend=True), 18)
 

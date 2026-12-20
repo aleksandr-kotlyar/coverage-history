@@ -1,4 +1,4 @@
-from rates import express_rate, standard_rate
+from rates import express_rate, insurance_rate, standard_rate
 
 
 def shipping(subtotal, *, pickup=False, express=False, weekend=False, insured=False):
@@ -15,4 +15,4 @@ def shipping(subtotal, *, pickup=False, express=False, weekend=False, insured=Fa
             raise ValueError("Express delivery requires a shipping address")
         return 0
     rate = express_rate(subtotal, weekend) if express else standard_rate(subtotal)
-    return rate + 3 if insured else rate
+    return rate + insurance_rate(subtotal) if insured else rate
