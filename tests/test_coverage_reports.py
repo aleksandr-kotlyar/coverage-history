@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_indexer import ci_env, read_json, run_indexer, s3_env
+from test_indexer import SHORT_SHA, ci_env, read_json, run_indexer, s3_env, seed_state
 from line_coverage import parse_lines_percent
 
 
@@ -77,6 +77,63 @@ class CoverageReportsTest(unittest.TestCase):
                 self.assertIsNone(self.read(report))
         self.assertEqual(self.read("lines 0%"), 0)
         self.assertEqual(self.read({"line_covered": 0, "line_total": 2}), 0)
+
+    def test_native_formats_publish_history_without_file_extensions(self):
+        # Every sample covers three of four lines. File names never identify the tool.
+        reports = {
+            "LCOV": "SF:main.c\nDA:1,1\nDA:2,1\nDA:3,1\nDA:4,0\nend_of_record\n",
+            "Cobertura": '<coverage lines-valid="4" lines-covered="3"/>',
+            "JaCoCo": '<report><counter type="LINE" missed="1" covered="3"/></report>',
+            "coverage.py": {"totals": {"covered_lines": 3, "num_statements": 4}},
+            "gcovr": {"gcovr/format_version": "0.15", "files": [
+                {"lines": [{"count": hits} for hits in (0, 4, 1, 1)]}
+            ]},
+            "gcovr summary": {"line_total": 4, "line_covered": 3},
+            "Istanbul": {"main.js": {
+                "statementMap": {str(i): {"start": {"line": i + 1}} for i in range(4)},
+                "s": {"0": 0, "1": 1, "2": 1, "3": 3},
+            }},
+            "Istanbul summary": {"total": {"lines": {"total": 4, "covered": 3}}},
+            "llvm-cov export": {"type": "llvm.coverage.json.export", "data": [
+                {"totals": {"lines": {"count": 4, "covered": 3}}}
+            ]},
+            "ReportGenerator XML": "<CoverageReport><Summary><Coveredlines>3</Coveredlines>"
+                                   "<Coverablelines>4</Coverablelines></Summary></CoverageReport>",
+            "ReportGenerator JSON": {"summary": {"coveredlines": 3, "coverablelines": 4}},
+            "legacy summary": "lines 75%",
+        }
+        for name, report in reports.items():
+            for layout in ("pages", "s3"):
+                with self.subTest(format=name, layout=layout):
+                    self.check_history(self.root / name / layout, layout, report)
+
+    def check_history(self, root, layout, report):
+        root.mkdir(parents=True)
+        env = ci_env("1", "topic", COVERAGE_LAYOUT=layout, COVERAGE_SERVICE="unit",
+                     COVERAGE_APP="app", COVERAGE_REPORT_FILE="artifact", PATH=str(root))
+        site = root / ("public/app" if layout == "pages" else "public")
+        artifact = root / "artifact"
+        artifact.write_text(report if isinstance(report, str) else json.dumps(report))
+        first = run_indexer(root, env)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertIn("<td>75.00%</td>", (site / "index.html").read_text())
+        if layout == "s3":
+            seed_state(root, root, f"1-{SHORT_SHA}")
+
+        # The next pipeline supplies its own HTML and switches formats.
+        artifact.write_text('<coverage line-rate="0.5"/>')
+        (root / "html").mkdir()
+        (root / "html/index.html").write_text("second report")
+        second = run_indexer(root, dict(env, CI_PIPELINE_ID="2", COVERAGE_HTML_DIR="html"))
+        self.assertEqual(second.returncode, 0, second.stderr)
+        history = next((site / "branches").glob("*/index.html")).read_text()
+        self.assertIn("<td>75.00%</td>", history)
+        self.assertIn("<td>-25.00%</td>", history)
+        self.assertNotIn("/diff/", history)
+        page = (site / "index.html").read_text()
+        self.assertIn(">50.00%</a>", page)
+        link = page.split("class='coverage' href='")[1].split("'")[0]
+        self.assertEqual((site / link).read_text(), "second report")
 
     def test_pages_accept_multiple_formats_without_html_or_manual_summary(self):
         self.path.write_text("SF:a\nLF:8\nLH:5\nend_of_record\n")
