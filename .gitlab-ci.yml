@@ -2,6 +2,7 @@ stages: [test, release]
 
 workflow:
   rules:
+    - if: '$CI_COMMIT_BRANCH == "demo/pages"'
     - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\//'
 
@@ -11,6 +12,26 @@ test:
   script:
     - python -m pip install -r requirements-diff-cover.txt
     - python -m unittest discover -s tests
+
+checkout-demo:
+  stage: test
+  image: python:3.12
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "demo/pages"'
+  variables:
+    GIT_DEPTH: "0"
+    COVERAGE_REQUIRE_REPORT: "true"
+    COVERAGE_TARGETS: '[{"app":"checkout","name":"Checkout","job_name":"unit","diff_cover_file":"build/coverage.xml"}]'
+  cache:
+    key: checkout-pages-demo
+    paths: [.pages-cache/]
+  resource_group: coverage-pages
+  script:
+    - sh demo/coverage.sh
+    - export COVERAGE_BRANCH="$(cat demo/branch)"
+    - python3 indexer.py
+  pages:
+    publish: public
 
 publish-component:
   stage: release

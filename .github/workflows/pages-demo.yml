@@ -1,0 +1,34 @@
+name: Checkout coverage demo
+on:
+  push:
+    branches: [demo/pages]
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    concurrency: coverage-pages-demo
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.coverage.outputs.page-url }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Measure checkout coverage
+        run: |
+          python3 -m venv "$RUNNER_TEMP/demo"
+          source "$RUNNER_TEMP/demo/bin/activate"
+          sh demo/coverage.sh
+          echo "$VIRTUAL_ENV/bin" >> "$GITHUB_PATH"
+          echo "COVERAGE_BRANCH=$(cat demo/branch)" >> "$GITHUB_ENV"
+      - id: coverage
+        uses: ./actions/pages
+        with:
+          targets: '[{"app":"checkout","name":"Checkout","job_name":"unit","diff_cover_file":"build/coverage.xml"}]'
+          cache-key: checkout-pages-demo
+          deploy: 'true'
