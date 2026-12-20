@@ -123,8 +123,9 @@ set -eu
 patch=$(mktemp)
 trap 'rm -f "$patch"' EXIT
 git diff --no-prefix "$COVERAGE_BASE_SHA" "$COVERAGE_COMMIT_SHA" -- > "$patch"
-genhtml "$COVERAGE_CURRENT_FILE" --baseline-file "$COVERAGE_BASE_FILE" \
-  --diff-file "$patch" -o "$COVERAGE_DIFF_DIR"
+set -- "$COVERAGE_CURRENT_FILE" --baseline-file "$COVERAGE_BASE_FILE"
+if [ -s "$patch" ]; then set -- "$@" --diff-file "$patch"; fi
+genhtml "$@" -o "$COVERAGE_DIFF_DIR"
 ```
 
 The script also gets `COVERAGE_PROJECT`, `COVERAGE_SERVICE`, `COVERAGE_APP`,
