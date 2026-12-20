@@ -223,6 +223,20 @@ cat "$COVERAGE_BASE_FILE" "$COVERAGE_CURRENT_FILE" >> "$COVERAGE_DIFF_DIR/index.
             report = self.fake.object(f"{run}/diff/{base}/index.html")
             self.assertEqual(report.decode(), f"{T.PROJECT}/dsp\nrun {base}\nrun 102\n")
 
+    def test_report_file_retained_only_for_comparisons(self):
+        raw = self.base / "coverage.xml"
+        raw.write_text('<coverage line-rate="0.75"/>')
+        for pipeline, script in (("100", ""), ("101", "./compare")):
+            result = self.publish(pipeline, pipeline, COVERAGE_TARGETS="", COVERAGE_REPORT_FILE=str(raw),
+                                  COVERAGE_DIFF_SCRIPT=script)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            key = f"{T.SERVICE_ROOT}/inputs/{pipeline}-{T.SHORT_SHA}"
+            if script:
+                self.assertEqual(self.fake.object(key), raw.read_bytes())
+            else:
+                self.assertNotIn(key, self.fake.objects)
+        self.assertIn(b"75.00%", self.fake.object(f"{T.SERVICE_ROOT}/index.html"))
+
     def test_cli_has_the_flags_the_script_uses(self):
         """The script relies on --endpoint-url and on nothing that s5cmd does not define.
 

@@ -21,11 +21,14 @@ def comparison_bases(rows, current, default_branch):
 
 
 def input_file(target):
-    if target.get("diff_input"):
-        path = Path(target["diff_input"])
+    source = target.get("diff_input")
+    if os.environ.get("COVERAGE_DIFF_SCRIPT") and target.get("report_file"):
+        source = target["report_file"]
+    if source:
+        path = Path(source)
         if path.is_file():
             return path.resolve()
-        print("WARNING: diff_input not found, skipping generation", file=sys.stderr)
+        print("WARNING: comparison input not found, skipping generation", file=sys.stderr)
 
 
 def generate(script, target, ci, base, current_file, base_file, output):

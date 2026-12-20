@@ -102,7 +102,7 @@ def run_record(context: dict, ci: dict, target: dict, coverage) -> dict:
         "project": context["project"],
         "service": context["service"],
         "name": target["name"],
-        "job_name": target["job_name"],
+        "job_name": target.get("job_name", ""),
         "branch": ci["branch"],
         "branch_slug": slugify(ci["branch"]),
         "branch_key": key,
@@ -130,6 +130,8 @@ def run(coverage_targets, ci):
 
     html_dir = target_html_dir(target)
     summary_file = target_summary_file(target)
+    if not summary_file:
+        fail("S3 requires a report_file with line coverage")
     if not summary_file.exists():
         fail(f"coverage summary not found: {summary_file}")
     coverage = parse_lines_percent(summary_file)
@@ -146,7 +148,7 @@ def run(coverage_targets, ci):
     run_dir = public / "branches" / key / "runs" / run_key
     shutil.rmtree(run_dir, ignore_errors=True)
     run_dir.mkdir(parents=True)
-    if (html_dir / "index.html").is_file():
+    if html_dir and (html_dir / "index.html").is_file():
         shutil.copytree(html_dir, run_dir / "html")
     else:
         record["report_path"] = None

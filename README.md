@@ -39,13 +39,13 @@ above in a temporary directory. No bucket, credentials or CI runner required.
   cd "$(mktemp -d)"
   export COVERAGE_LAYOUT=s3 COVERAGE_PROJECT=shop COVERAGE_SERVICE=unit
   export COVERAGE_PUBLIC_DIR=public COVERAGE_STATE_DIR=.coverage-state COVERAGE_S3_PREFIX=coverage
-  export COVERAGE_TARGETS='[{"app":"shop","name":"Checkout","job_name":"unit"}]'
+  export COVERAGE_NAME=Checkout COVERAGE_REPORT_FILE=build/coverage.xml COVERAGE_HTML_DIR=build/coverage_html_unit
   export CI_DEFAULT_BRANCH=main
   mkdir -p build/coverage_html_unit .coverage-state/manifests
 
   run() {
     echo "<h1>$2 · $3% line coverage</h1>" > build/coverage_html_unit/index.html
-    echo "lines $3%" > build/coverage-summary_unit.txt
+    echo "<coverage lines-valid='100' lines-covered='$3'/>" > build/coverage.xml
     CI_PIPELINE_ID="$1" COVERAGE_BRANCH="$2" CI_COMMIT_SHORT_SHA="$4" \
       python3 "$indexer"
     # Simulate the metadata download before the next CI job.
@@ -67,36 +67,38 @@ pipeline finishes later. The local demo has no CI links, so pipeline IDs appear 
 
 ## Connect your coverage job
 
-Point `summary_file` at your coverage tool's output. The indexer detects its
-format from the contents and calculates line coverage from the report totals.
-Generate or download the artifacts before running the action.
-Limit access to the published site if the reports include private source code.
+Set `report-file` to the file your coverage tool produces. The indexer detects
+the format and reads line coverage. Add `html-dir` to link the percentage to your
+HTML report. The directory must contain `index.html`.
 
-| Artifact | Default path for `unit` | Override per target |
-| --- | --- | --- |
-| Optional HTML report and its assets | `build/coverage_html_unit/index.html` | `html_dir` points to the directory |
-| Line coverage data | `build/coverage-summary_unit.txt` | `summary_file` points to the report |
-
-Set `COVERAGE_TARGETS` (or the `targets` input) to a JSON array. Each target needs an `app` (Pages directory),
-a display `name` and a `job_name` (used in the default paths).
-
-```json
-[
-  { "app": "shop", "name": "Checkout", "job_name": "unit", "summary_file": "build/coverage.xml" }
-]
+```yaml
+report-file: build/coverage.xml
+html-dir: build/html
 ```
 
 Supported formats include LCOV, Cobertura and JaCoCo XML, coverage.py JSON,
 gcovr and Istanbul JSON (full or summary), `llvm-cov export` JSON and
 ReportGenerator's `Summary.xml` and `Summary.json`.
 
-An explicit `summary_file` takes priority. Otherwise the indexer reads the
-default file (`lines 84.32%` still works), then `diff_input` if that file is absent.
-HTML is optional and used only for navigation.
+`app` defaults to the repository name and determines the Pages URL. Keep the
+same `app` when migrating an existing site. `name` sets the title and defaults
+to `app`. For CLI jobs use `COVERAGE_REPORT_FILE`, `COVERAGE_HTML_DIR`,
+`COVERAGE_APP` and `COVERAGE_NAME`.
 
-The indexer skips invalid targets with a warning and fails if none are valid.
-Pages accepts multiple targets. S3 requires one target and a line percentage.
-Without HTML, the dashboard shows the percentage as plain text.
+For multiple apps on Pages, use `targets` (`COVERAGE_TARGETS`) instead of the
+inputs above. Give each app a unique directory.
+
+```json
+[
+  { "app": "backend", "report_file": "backend/coverage.xml", "html_dir": "backend/htmlcov" },
+  { "app": "frontend", "report_file": "frontend/lcov.info" }
+]
+```
+
+S3 accepts one report per job. Use a separate `service` for each history.
+Existing targets with `job_name`, `summary_file` and `diff_input` still work.
+`job_name` selects the legacy paths `build/coverage-summary_<job_name>.txt`
+and `build/coverage_html_<job_name>/`.
 
 ### Optional comparisons
 
@@ -105,11 +107,11 @@ Without HTML, the dashboard shows the percentage as plain text.
 Without matching HTML the delta stays visible as text.
 
 To run your own tool, install it in the publishing job and check out your
-trusted executable. Add these inputs to either GitHub Action.
+trusted executable. Use `with` in GitHub Actions and `inputs` in the GitLab component.
 
 ```yaml
 with:
-  targets: '[{"app":"shop","name":"Checkout","job_name":"unit","diff_input":"build/current.info"}]'
+  report-file: build/current.info
   diff-script: ./ci/compare.sh
 ```
 
@@ -131,11 +133,15 @@ genhtml "$@" -o "$COVERAGE_DIFF_DIR"
 The script also gets `COVERAGE_PROJECT`, `COVERAGE_SERVICE`, `COVERAGE_APP`,
 `COVERAGE_BRANCH`, `COVERAGE_DEFAULT_BRANCH`, `COVERAGE_BASE_BRANCH`,
 `COVERAGE_PIPELINE_ID` and `COVERAGE_BASE_PIPELINE_ID`.
-On GitLab set `COVERAGE_DIFF_SCRIPT` and make the executable available to the job.
+The GitLab component skips checkout by default. Supply the executable in the
+image or job artifacts. For a script that needs Git history, override the
+publish job's variables with `GIT_STRATEGY: fetch` and `GIT_DEPTH: "0"`.
 
-Setting `diff_input` saves the raw file in the Pages cache or uploads it to
+With `diff-script` (`COVERAGE_DIFF_SCRIPT` in CLI jobs), the raw report is saved in
+the Pages cache or uploaded to
 `<prefix>/<project>/<service>/inputs/<run-key>` in the same S3 bucket.
-Restrict bucket access if it contains private data. Only run trusted scripts.
+Without a script, `report-file` is read locally only. Legacy `diff_input` always
+saves its file. Restrict access to reports that contain private data.
 
 Already have HTML? With `"diff_dir": "build/comparisons"`, put the comparison
 against pipeline 105 in `build/comparisons/105/index.html`. It takes precedence
@@ -143,8 +149,8 @@ over the script. Existing reports published with `diff_cover_file` keep their li
 
 ## GitHub Actions
 
-Use a Linux runner with Python 3. For an immutable pin, replace `v0.1.0` with the
-full release commit SHA. On pull requests the actions use the source branch and head SHA.
+Use a Linux runner with Python 3. Replace `YOUR_REF` with a commit SHA that includes
+`report-file`. The new inputs are not in v0.1.1. On pull requests the actions use the source branch and head SHA.
 On pushes they use the ref name and push SHA. Reruns keep the same workflow run ID.
 
 ### GitHub Pages
@@ -173,9 +179,10 @@ publish-pages:
         name: unit
         path: build
     - id: coverage
-      uses: aleksandr-kotlyar/coverage-history/actions/pages@v0.1.0
+      uses: aleksandr-kotlyar/coverage-history/actions/pages@YOUR_REF
       with:
-        targets: '[{"app":"shop","name":"Checkout","job_name":"unit"}]'
+        report-file: build/coverage.xml
+        html-dir: build/html
         deploy: 'true'
 ```
 
@@ -193,10 +200,10 @@ Use a hostname without the scheme for `S3_HOST`. Never pass storage credentials 
 untrusted pull requests.
 
 ```yaml
-- uses: aleksandr-kotlyar/coverage-history@v0.1.0
+- uses: aleksandr-kotlyar/coverage-history@YOUR_REF
   with:
-    service: unit
-    targets: '[{"app":"shop","name":"Checkout","job_name":"unit"}]'
+    report-file: build/coverage.xml
+    html-dir: build/html
     bucket: ${{ secrets.COVERAGE_BUCKET }}
     s3cfg: |
       host_base = ${{ secrets.S3_HOST }}
@@ -204,7 +211,7 @@ untrusted pull requests.
       secret_key = ${{ secrets.S3_SECRET_KEY }}
 ```
 
-The existing `aleksandr-kotlyar/coverage-history/actions/s3@v0.1.0` path also works.
+The existing `aleksandr-kotlyar/coverage-history/actions/s3@YOUR_REF` path also works.
 The dashboard defaults to `coverage/<owner>/<repository>/unit/index.html`. Override
 `prefix` or `project` to choose another path. Both S3 integrations use the same
 [publisher](scripts/publish_s3.sh) and s3cfg format.
@@ -223,7 +230,8 @@ coverage_pages:
   image: python:3.12-alpine
   needs: [{ job: unit, artifacts: true }]
   variables:
-    COVERAGE_TARGETS: '[{"app":"shop","name":"Checkout","job_name":"unit"}]'
+    COVERAGE_REPORT_FILE: build/coverage.xml
+    COVERAGE_HTML_DIR: build/html
   cache:
     key: coverage-history
     paths: [.pages-cache/]
@@ -256,23 +264,24 @@ include the component from the [GitLab.com mirror](https://gitlab.com/aleksandr-
 On a self-managed instance, mirror the project locally and substitute its path and numeric ID.
 Set up the
 [bucket, s3cfg file, image and job token](#s3-with-gitlab-cicd) as described below.
-Use the mirror's numeric project ID for `indexer-project`. The component downloads
+Replace `YOUR_REF` with a mirror commit that includes `report-file` and use the
+mirror's numeric project ID for `indexer-project`. The component downloads
 its Python modules and publisher at the exact SHA selected by the include.
 
 ```yaml
 include:
-  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/coverage-s3@v0.1.0
+  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/coverage-s3@YOUR_REF
     inputs:
       indexer-project: "90411707"
       image: $COVERAGE_PUBLISH_IMAGE
       coverage-job: unit
-      service: unit
-      targets: '[{"app":"shop","name":"Checkout","job_name":"unit"}]'
+      report-file: build/coverage.xml
+      html-dir: build/html
 ```
 
 This creates `coverage-s3-unit` in the `deploy` stage for the default branch. The
 component fails the pipeline on publication errors. Use a different `service` for each
-include. Optional inputs are `stage`, `prefix` and a GitLab `rules` array.
+include. The default service is `unit`.
 
 ## S3 with GitLab CI/CD
 
@@ -305,7 +314,8 @@ coverage_s3:
     COVERAGE_INDEXER_PROJECT: your-group%2Fcoverage-history
     COVERAGE_INDEXER_REF: "YOUR_REF"
     COVERAGE_SERVICE: unit
-    COVERAGE_TARGETS: '[{"app":"shop","name":"Checkout","job_name":"unit"}]'
+    COVERAGE_REPORT_FILE: build/coverage.xml
+    COVERAGE_HTML_DIR: build/html
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 ```
