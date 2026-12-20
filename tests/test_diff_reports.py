@@ -70,7 +70,12 @@ class WithoutDiffCoverTest(DiffWorkspace):
             self.assertIn("<td>+10.00%</td>", page)
             self.assertNotIn("diff-cover-", page)
             self.assertIn("https://gitlab.example/shop/-/pipelines/3", page)
-            self.assertIn(">80.00%</a>" if layout == "s3" else ">Report</a>", page)
+            self.assertNotIn("<th>Report</th>", page)
+            self.assertIn(">80.00%</a>", page)
+        if layout == "pages":
+            self.assertIn("href='../shop/topic/3/index.html'>80.00%</a>", summary)
+            self.assertIn("href='../../../shop/topic/3/index.html'>80.00%</a>", branch)
+            self.assertIn("href='../../../shop/topic/2/index.html'>70.00%</a>", branch)
         self.assertFalse(list(root.rglob("diff-cover-*.html")))
 
     def test_s3_without_diff_cover(self):
