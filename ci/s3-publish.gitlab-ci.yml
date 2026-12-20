@@ -21,8 +21,8 @@
 #
 # Usage:
 #   include:
-#     - project: your-group/coverage-indexer
-#       file: templates/s3-publish.gitlab-ci.yml
+#     - project: your-group/coverage-history
+#       file: ci/s3-publish.gitlab-ci.yml
 #       ref: v1.2.3
 #   unit_coverage_publish:
 #     extends: .coverage_publish_s3
@@ -32,7 +32,7 @@
 #     variables:
 #       COVERAGE_SERVICE: unit
 #       COVERAGE_S3CFG: "$S3CMD_REPORTS"
-#       COVERAGE_INDEXER_PROJECT: your-group%2Fcoverage-indexer
+#       COVERAGE_INDEXER_PROJECT: your-group%2Fcoverage-history
 #       COVERAGE_INDEXER_REF: v1.2.3   # same ref as in the include above
 #       COVERAGE_TARGETS: '[{"app":"unit","name":"Unit","job_name":"unit_coverage","html_dir":"reports/coverage/html","summary_file":"reports/coverage/summary.txt"}]'
 #

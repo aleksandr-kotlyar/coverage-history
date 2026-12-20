@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.1
+
+Only `coverage-s3` appears in the GitLab CI/CD Catalog for this version.
+If you include the standalone template directly, change its path from
+`/templates/s3-publish.gitlab-ci.yml` to `/ci/s3-publish.gitlab-ci.yml` when upgrading.
+
 ## v0.1.0
 
 Publish HTML line coverage reports to S3 or MinIO from GitHub Actions or GitLab CI/CD.

@@ -22,7 +22,7 @@ with mock.patch.object(sys, "path", [str(REPO_ROOT), *sys.path]):
 INDEXER = REPO_ROOT / "indexer.py"
 GITHUB_SCRIPT = REPO_ROOT / "scripts" / "github.sh"
 PUBLISH_SCRIPT = REPO_ROOT / "scripts" / "publish_s3.sh"
-TEMPLATE = REPO_ROOT / "templates" / "s3-publish.gitlab-ci.yml"
+TEMPLATE = REPO_ROOT / "ci" / "s3-publish.gitlab-ci.yml"
 
 BRANCH = "feature/ABC-123/add-auth"
 # sha1("feature/ABC-123/add-auth") starts with 2332b1c5, verified with `printf %s ... | sha1sum`.
@@ -569,7 +569,7 @@ class S3LayoutTest(WorkspaceTestCase):
         """Publication only adds or replaces objects of its own run.
 
         Steps
-        1. Read templates/s3-publish.gitlab-ci.yml and scripts/publish_s3.sh.
+        1. Read ci/s3-publish.gitlab-ci.yml and scripts/publish_s3.sh.
         Expected result: neither contains a delete flag or a deleting s5cmd subcommand.
         """
         template = TEMPLATE.read_text(encoding="utf-8")

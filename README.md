@@ -1,5 +1,9 @@
 # Coverage History
 
+[![Latest release](https://img.shields.io/github/v/release/aleksandr-kotlyar/coverage-history?label=Release&color=2ea44f)](https://github.com/aleksandr-kotlyar/coverage-history/releases/latest)
+[![GitHub Marketplace](https://img.shields.io/badge/GitHub-Marketplace-24292f?logo=github&logoColor=white)](https://github.com/marketplace/actions/coverage-history-for-s3)
+[![GitLab CI/CD Catalog](https://img.shields.io/badge/GitLab-CI%2FCD%20Catalog-fc6d26?logo=gitlab&logoColor=white)](https://gitlab.com/explore/catalog/aleksandr-kotlyar/coverage-history)
+
 **Track line coverage by branch on GitLab Pages, GitHub Pages or S3.** Keep the HTML reports your CI
 jobs already produce, compare each branch with the default branch, and open any saved
 run from one static dashboard. No database or application server required.
@@ -18,9 +22,9 @@ On the branch page, **Latest report** always opens the newest report.
 | Where to publish | Integration | Status |
 | --- | --- | --- |
 | [GitLab Pages](#gitlab-pages) | GitLab CI/CD job | Available. Keep multiple targets in one site. |
-| [S3 or MinIO](#s3-with-gitlab-cicd) | [GitLab CI/CD template](templates/s3-publish.gitlab-ci.yml) | Available. Tested with GitLab CI and MinIO. |
-| [S3 or MinIO](#coverage-s3) | [GitLab CI/CD component](templates/coverage-s3.yml) | [v0.1.0](CHANGELOG.md) |
-| [S3 or MinIO](#s3-with-github-actions) | [GitHub Action](action.yml) | [v0.1.0](CHANGELOG.md) |
+| [S3 or MinIO](#s3-with-gitlab-cicd) | [GitLab CI/CD template](ci/s3-publish.gitlab-ci.yml) | Available. Tested with GitLab CI and MinIO. |
+| [S3 or MinIO](#coverage-s3) | [GitLab CI/CD component](templates/coverage-s3.yml) | [GitLab CI/CD Catalog](https://gitlab.com/explore/catalog/aleksandr-kotlyar/coverage-history) |
+| [S3 or MinIO](#s3-with-github-actions) | [GitHub Action](action.yml) | [GitHub Marketplace](https://github.com/marketplace/actions/coverage-history-for-s3) |
 | [GitHub Pages](#github-pages) | [GitHub Action](actions/pages/action.yml) | Preview |
 
 ## Try it locally
@@ -258,7 +262,8 @@ coverage-s3-unit:
 
 ## S3 with GitLab CI/CD
 
-Use the [GitLab template](templates/s3-publish.gitlab-ci.yml) for a dashboard per service.
+Use the [GitLab template](ci/s3-publish.gitlab-ci.yml) for a dashboard per service.
+If you pin the template to `v0.1.0`, use `/templates/s3-publish.gitlab-ci.yml` at that tag.
 The [publisher](scripts/publish_s3.sh) downloads earlier run metadata, generates the
 dashboard and uploads reports before updating links. It never deletes objects.
 
@@ -274,7 +279,7 @@ dashboard and uploads reports before updating links. It never deletes objects.
 ```yaml
 include:
   - project: your-group/coverage-history
-    file: /templates/s3-publish.gitlab-ci.yml
+    file: /ci/s3-publish.gitlab-ci.yml
     ref: "YOUR_REF"
 
 coverage_s3:
