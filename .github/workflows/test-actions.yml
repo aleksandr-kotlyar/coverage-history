@@ -10,20 +10,20 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Test report links
-        run: python3 -m unittest discover -s tests -p test_diff_reports.py
+      - name: Test coverage formats and report links
+        run: python3 -m unittest discover -s tests -p 'test_*reports.py'
       - name: Make a report and install the local s5cmd test double
         run: |
           mkdir -p build/coverage_html_unit
           echo '<h1>Unit tests</h1>' > build/coverage_html_unit/index.html
-          echo 'lines 84%' > build/coverage-summary_unit.txt
+          echo '<coverage lines-valid="25" lines-covered="21"/>' > build/coverage.xml
           mkdir "$RUNNER_TEMP/bin"
           PYTHONPATH=tests python3 -c 'from test_indexer import S5CMD_STUB; print(S5CMD_STUB)' > "$RUNNER_TEMP/bin/s5cmd"
           chmod +x "$RUNNER_TEMP/bin/s5cmd"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: ./actions/pages
         with:
-          targets: '[{"app":"shop","name":"Checkout","job_name":"unit"}]'
+          targets: '[{"app":"shop","name":"Checkout","job_name":"unit","summary_file":"build/coverage.xml"}]'
           cache-key: coverage-smoke
       - uses: ./
         env:
@@ -31,7 +31,7 @@ jobs:
           S5CMD_STUB_ENV: ${{ runner.temp }}/stub-env
           S5CMD_STUB_BUCKET: ${{ runner.temp }}/bucket
         with:
-          targets: '[{"app":"shop","name":"Checkout","job_name":"unit"}]'
+          targets: '[{"app":"shop","name":"Checkout","job_name":"unit","summary_file":"build/coverage.xml"}]'
           service: unit
           bucket: test-bucket
           s3cfg: |
@@ -41,5 +41,7 @@ jobs:
       - name: Check links, upload destination and secret file cleanup
         run: |
           grep -F "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" .pages-cache/manifests/shop.json
+          grep -F '"coverage": 84.0' .pages-cache/manifests/shop.json
+          grep -F '"coverage": 84.0' public/manifests/index.json
           grep -F "s3://test-bucket/coverage/$GITHUB_REPOSITORY/unit/index.html" "$RUNNER_TEMP/calls"
           test -z "$(find "$RUNNER_TEMP" -name 'coverage-s3cfg.*' -print -quit)"

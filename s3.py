@@ -12,7 +12,8 @@ from pathlib import Path
 import diff_reports
 import history
 import render
-from inputs import fail, parse_lines_percent, slugify, target_html_dir, target_summary_file
+from inputs import fail, slugify, target_html_dir, target_summary_file
+from line_coverage import parse_lines_percent
 
 DEFAULT_S3_PREFIX = "coverage"
 PATH_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
@@ -133,7 +134,7 @@ def run(coverage_targets, ci):
         fail(f"coverage summary not found: {summary_file}")
     coverage = parse_lines_percent(summary_file)
     if coverage is None:
-        fail(f"cannot read the total line coverage from {summary_file}, expected a 'lines NN%' line")
+        fail(f"cannot read the total line coverage from {summary_file}, check the report format and line counters")
 
     record = run_record(context, ci, target, coverage)
     key = record["branch_key"]

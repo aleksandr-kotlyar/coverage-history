@@ -3,12 +3,14 @@
 import json
 import os
 import shutil
+import sys
 from pathlib import Path
 
 import diff_reports
 import history
 import render
-from inputs import fail, parse_lines_percent, slugify, target_html_dir, target_summary_file
+from inputs import fail, slugify, target_html_dir, target_summary_file
+from line_coverage import parse_lines_percent
 
 
 def load_manifest(path: Path):
@@ -29,7 +31,10 @@ def update_with_current_run(target: dict, ci: dict, reports_dir: Path, manifests
     branch = ci["branch"]
     pipeline_id = ci["pipeline_id"]
     src = target_html_dir(target)
-    cov = parse_lines_percent(target_summary_file(target))
+    summary = target_summary_file(target)
+    cov = parse_lines_percent(summary)
+    if cov is None and (summary.is_file() or target.get("summary_file")):
+        print(f"WARNING: cannot read the total line coverage from {summary}", file=sys.stderr)
     has_html = (src / "index.html").is_file()
     if not has_html and cov is None:
         if os.environ.get("COVERAGE_REQUIRE_REPORT") == "true":

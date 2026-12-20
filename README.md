@@ -67,23 +67,32 @@ pipeline finishes later. The local demo has no CI links, so pipeline IDs appear 
 
 ## Connect your coverage job
 
-The examples assume a job named `unit` produces two artifacts. In GitHub Actions,
-generate or download them into the workspace before running the action.
+Point `summary_file` at your coverage tool's output. The indexer detects its
+format from the contents and calculates line coverage from the report totals.
+Generate or download the artifacts before running the action.
 Limit access to the published site if the reports include private source code.
 
 | Artifact | Default path for `unit` | Override per target |
 | --- | --- | --- |
 | Optional HTML report and its assets | `build/coverage_html_unit/index.html` | `html_dir` points to the directory |
-| Text file containing a line like `lines 84.32%` | `build/coverage-summary_unit.txt` | `summary_file` points to the file |
+| Line coverage data | `build/coverage-summary_unit.txt` | `summary_file` points to the report |
 
 Set `COVERAGE_TARGETS` (or the `targets` input) to a JSON array. Each target needs an `app` (Pages directory),
 a display `name` and a `job_name` (used in the default paths).
 
 ```json
 [
-  { "app": "shop", "name": "Checkout", "job_name": "unit" }
+  { "app": "shop", "name": "Checkout", "job_name": "unit", "summary_file": "build/coverage.xml" }
 ]
 ```
+
+Supported formats include LCOV, Cobertura and JaCoCo XML, coverage.py JSON,
+gcovr and Istanbul JSON (full or summary), `llvm-cov export` JSON and
+ReportGenerator's `Summary.xml` and `Summary.json`.
+
+An explicit `summary_file` takes priority. Otherwise the indexer reads the
+default file (`lines 84.32%` still works), then `diff_input` if that file is absent.
+HTML is optional and used only for navigation.
 
 The indexer skips invalid targets with a warning and fails if none are valid.
 Pages accepts multiple targets. S3 requires one target and a line percentage.
