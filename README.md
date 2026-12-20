@@ -106,46 +106,38 @@ and `build/coverage_html_<job_name>/`.
 **Vs main** uses the latest published pipeline on the default branch.
 Without matching HTML the delta stays visible as text.
 
-To run your own tool, install it in the publishing job and check out your
-trusted executable. Use `with` in GitHub Actions and `inputs` in the GitLab component.
+For LCOV, put Git and `genhtml` (tested with LCOV 2.6) on the publisher's
+`PATH`. Check out the measured commit with its history. Use tracked source
+paths relative to the repository root in the LCOV file.
 
 ```yaml
-with:
-  report-file: build/current.info
-  diff-script: ./ci/compare.sh
+report-file: build/coverage.info
+html-dir: build/html
 ```
 
-The script runs once per available pair. Read `COVERAGE_CURRENT_FILE` and
-`COVERAGE_BASE_FILE`, then write `index.html` and assets under `COVERAGE_DIFF_DIR`.
-For LCOV, fetch both commits and run the following script.
+Coverage History runs `git diff` and `genhtml` for each available baseline.
+The first run seeds the history. Missing commits, tools or baselines leave the
+corresponding delta as text. `html-dir` is optional and supplies the full report.
 
-```sh
-#!/bin/sh
-set -eu
-patch=$(mktemp)
-trap 'rm -f "$patch"' EXIT
-git diff --no-prefix "$COVERAGE_BASE_SHA" "$COVERAGE_COMMIT_SHA" -- > "$patch"
-set -- "$COVERAGE_CURRENT_FILE" --baseline-file "$COVERAGE_BASE_FILE"
-if [ -s "$patch" ]; then set -- "$@" --diff-file "$patch"; fi
-genhtml "$@" -o "$COVERAGE_DIFF_DIR"
-```
+In GitHub Actions use `actions/checkout` with `fetch-depth: 0` before publishing.
+The GitLab component fetches full history. For a standalone GitLab template job
+set `GIT_STRATEGY: fetch` and `GIT_DEPTH: "0"`.
 
+To use another tool, set `diff-script` (`COVERAGE_DIFF_SCRIPT` in CLI jobs) to
+a trusted executable. It receives `COVERAGE_CURRENT_FILE` and `COVERAGE_BASE_FILE`
+and writes `index.html` and its assets under `COVERAGE_DIFF_DIR`.
 The script also gets `COVERAGE_PROJECT`, `COVERAGE_SERVICE`, `COVERAGE_APP`,
 `COVERAGE_BRANCH`, `COVERAGE_DEFAULT_BRANCH`, `COVERAGE_BASE_BRANCH`,
 `COVERAGE_PIPELINE_ID` and `COVERAGE_BASE_PIPELINE_ID`.
-The GitLab component skips checkout by default. Supply the executable in the
-image or job artifacts. For a script that needs Git history, override the
-publish job's variables with `GIT_STRATEGY: fetch` and `GIT_DEPTH: "0"`.
 
-With `diff-script` (`COVERAGE_DIFF_SCRIPT` in CLI jobs), the raw report is saved in
-the Pages cache or uploaded to
-`<prefix>/<project>/<service>/inputs/<run-key>` in the same S3 bucket.
-Without a script, `report-file` is read locally only. Legacy `diff_input` always
-saves its file. Restrict access to reports that contain private data.
+Automatic LCOV comparisons and custom scripts save raw inputs in the Pages
+cache or under `<prefix>/<project>/<service>/inputs/<run-key>` in S3.
+Legacy `diff_input` always saves its file. Use a target with `summary_file`
+for metrics only. Restrict access to reports that contain private source code.
 
 Already have HTML? With `"diff_dir": "build/comparisons"`, put the comparison
 against pipeline 105 in `build/comparisons/105/index.html`. It takes precedence
-over the script. Existing reports published with `diff_cover_file` keep their links.
+over both generators. Existing reports published with `diff_cover_file` keep their links.
 
 ## GitHub Actions
 

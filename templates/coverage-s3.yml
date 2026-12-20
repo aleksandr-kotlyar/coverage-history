@@ -2,7 +2,7 @@ spec:
   component: [sha]
   inputs:
     report-file:
-      description: Original LCOV, XML or JSON coverage report.
+      description: LCOV, XML or JSON report. LCOV comparisons run automatically with git and genhtml.
       default: ''
     html-dir:
       description: Directory containing index.html and its assets.
@@ -14,12 +14,12 @@ spec:
       description: Dashboard title. Defaults to app.
       default: ''
     diff-script:
-      description: Trusted executable to compare two reports and write HTML.
+      description: Trusted executable to generate HTML comparisons instead of automatic genhtml.
       default: ''
     indexer-project:
       description: Numeric project ID or URL-encoded path of the project hosting this component.
     image:
-      description: Job image containing sh, curl, python3 and s5cmd.
+      description: Job image with sh, curl, python3 and s5cmd. Add git and genhtml for LCOV comparisons.
     coverage-job:
       description: Job producing coverage data and optional HTML.
     service:
@@ -53,6 +53,8 @@ include:
   rules: $[[ inputs.rules ]]
   allow_failure: false
   variables:
+    GIT_STRATEGY: fetch
+    GIT_DEPTH: "0"
     COVERAGE_INDEXER_PROJECT: $[[ inputs.indexer-project ]]
     COVERAGE_INDEXER_REF: $[[ component.sha ]]
     COVERAGE_SERVICE: $[[ inputs.service ]]
