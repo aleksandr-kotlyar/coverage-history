@@ -9,7 +9,7 @@ from pathlib import Path
 
 TARGET_REQUIRED_FIELDS = ("app", "name", "job_name")
 # Optional target fields: where the producer job left the HTML report and the summary file.
-TARGET_OPTIONAL_FIELDS = ("html_dir", "summary_file", "diff_cover_file")
+TARGET_OPTIONAL_FIELDS = ("html_dir", "summary_file", "diff_dir")
 
 
 def fail(message: str):
@@ -79,6 +79,8 @@ def load_coverage_targets_from_env():
         if missing:
             warnings.append(f"Target #{i + 1}: missing/empty required fields: {', '.join(missing)}. Skipped.")
             continue
+        if item.get("diff_cover_file"):
+            warnings.append(f"Target #{i + 1}: diff_cover_file is no longer used. Supply HTML comparisons in diff_dir.")
         fields = {k: item[k].strip() for k in required}
         for key in TARGET_OPTIONAL_FIELDS:
             value = item.get(key)

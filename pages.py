@@ -29,7 +29,9 @@ def update_with_current_run(target: dict, ci: dict, reports_dir: Path, manifests
     branch = ci["branch"]
     pipeline_id = ci["pipeline_id"]
     src = target_html_dir(target)
-    if not (src / "index.html").exists():
+    cov = parse_lines_percent(target_summary_file(target))
+    has_html = (src / "index.html").is_file()
+    if not has_html and cov is None:
         if os.environ.get("COVERAGE_REQUIRE_REPORT") == "true":
             fail(f"HTML coverage report not found: {src / 'index.html'}")
         return
@@ -38,9 +40,9 @@ def update_with_current_run(target: dict, ci: dict, reports_dir: Path, manifests
     dst = reports_dir / unit / slug / pipeline_id
     shutil.rmtree(dst, ignore_errors=True)
     dst.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(src, dst, dirs_exist_ok=True)
+    if has_html:
+        shutil.copytree(src, dst, dirs_exist_ok=True)
 
-    cov = parse_lines_percent(target_summary_file(target))
     manifest = manifests_dir / f"{unit}.json"
     rows = load_manifest(manifest)
     rows = [r for r in rows if not (r.get("branch") == branch and r.get("pipeline_id") == pipeline_id)]
@@ -58,7 +60,7 @@ def update_with_current_run(target: dict, ci: dict, reports_dir: Path, manifests
             "report_dir": f"{unit}/{slug}/{pipeline_id}",
         }
     )
-    diff_reports.generate(target, rows[-1], rows, ci["default_branch"], dst)
+    diff_reports.publish(target, rows[-1], rows, ci["default_branch"], dst)
     save_manifest(manifest, rows)
 
 
@@ -77,12 +79,17 @@ def build_models(unit: str, reports_dir: Path, manifests_dir: Path, public_dir: 
             continue
 
         src_dir = reports_dir / report_dir
-        if not (src_dir / "index.html").exists():
-            continue
+        r.pop("has_report", None)
+        if not (src_dir / "index.html").is_file():
+            if r.get("coverage") is None:
+                continue
+            r["has_report"] = False
+        for key, pattern in (("diff_pipelines", "diff/{}/index.html"), ("diff_bases", "diff-cover-{}.html")):
+            if key in r:
+                r[key] = [base for base in r[key] if (src_dir / pattern.format(base)).is_file()]
 
-        dst_dir = public_dir / report_dir
-        dst_dir.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(src_dir, dst_dir, dirs_exist_ok=True)
+        if src_dir.is_dir():
+            shutil.copytree(src_dir, public_dir / report_dir, dirs_exist_ok=True)
         valid.append(r)
 
     save_manifest(manifest, valid)

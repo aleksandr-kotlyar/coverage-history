@@ -14,7 +14,7 @@ In this example, `feature/express` went from 76% to 84%. That's **8 percentage p
 above its previous run and **4 points** above `main`. Click **feature/express** for
 the branch history, **#105** for the CI run, or **84.00%** for its HTML report.
 Select **Branch** or **Run Date** to sort, then select it again to reverse the order.
-On the branch page, **Latest report** always opens the newest report.
+On S3, **Latest report** opens the newest run’s HTML when available.
 [Try it locally](#try-it-locally).
 
 ## Hosting and integrations
@@ -73,7 +73,7 @@ Limit access to the published site if the reports include private source code.
 
 | Artifact | Default path for `unit` | Override per target |
 | --- | --- | --- |
-| HTML report and its assets | `build/coverage_html_unit/index.html` | `html_dir` points to the directory |
+| Optional HTML report and its assets | `build/coverage_html_unit/index.html` | `html_dir` points to the directory |
 | Text file containing a line like `lines 84.32%` | `build/coverage-summary_unit.txt` | `summary_file` points to the file |
 
 Set `COVERAGE_TARGETS` (or the `targets` input) to a JSON array. Each target needs an `app` (Pages directory),
@@ -86,35 +86,19 @@ a display `name` and a `job_name` (used in the default paths).
 ```
 
 The indexer skips invalid targets with a warning and fails if none are valid.
-Pages accepts multiple targets. S3 requires exactly one valid target, an HTML report
-and a readable line percentage.
+Pages accepts multiple targets. S3 requires one target and a line percentage.
+Without HTML, the dashboard shows the percentage as plain text.
 
-### Optional coverage of changed lines
+### Optional comparisons
 
-Set `diff_cover_file` on a target to make **Diff** and **Vs main** open
-[diff-cover](https://github.com/Bachmann1234/diff_cover) reports on Pages and S3.
-The table still shows the change in overall coverage. The linked report shows which
-changed lines the current tests covered. Switch between the available comparisons,
-expand individual files or select the uncovered count to jump to the first gap.
-Reports include source snippets from the tested commit, so restrict access accordingly.
+Generate HTML with your coverage tool and set `diff_dir` on the target.
+For example, with `"diff_dir": "build/comparisons"`, put the report against
+pipeline 105 in `build/comparisons/105/index.html` with its assets.
 
-1. In the publishing job, install Git and `python3 -m pip install diff-cover==12.0.0`
-   (Python 3.11+). From this checkout you can use `python3 -m pip install -r requirements-diff-cover.txt`.
-2. Check out the tested commit at the repository root with both baseline commits
-   available locally. Use `fetch-depth: 0` on GitHub or `GIT_DEPTH: "0"` on GitLab.
-   For a GitHub PR, check out the PR head SHA used by the action.
-3. Pass the current run's LCOV or coverage XML file alongside the normal artifacts.
-   Set `targets` or `COVERAGE_TARGETS` to an array like this one.
-
-```json
-[{"app":"shop","name":"Checkout","job_name":"unit","diff_cover_file":"build/lcov.info"}]
-```
-
-**Diff** compares with the preceding pipeline on the branch. **Vs main** compares
-with the latest published default-branch commit. If the baseline changes, the link
-disappears until a report matches it. If `diff-cover` is absent, publication still
-succeeds even with `diff_cover_file` set. **Diff** and **Vs main** show plain
-numbers for comparisons without a report. Existing reports keep their links.
+**Diff** links to the comparison with the previous pipeline on the branch.
+**Vs main** uses the latest published pipeline on the default branch.
+If the matching page is missing, the delta stays visible without a link.
+This replaces `diff_cover_file`. Existing published comparisons keep their links.
 
 ## GitHub Actions
 
@@ -248,17 +232,6 @@ include:
 This creates `coverage-s3-unit` in the `deploy` stage for the default branch. The
 component fails the pipeline on publication errors. Use a different `service` for each
 include. Optional inputs are `stage`, `prefix` and a GitLab `rules` array.
-
-The publisher skips checkout by default. To enable [diff coverage](#optional-coverage-of-changed-lines),
-add `diff_cover_file` to the target, include that file in the unit job's artifacts,
-use an image with Git and diff-cover, and override the generated job for your service.
-
-```yaml
-coverage-s3-unit:
-  variables:
-    GIT_STRATEGY: fetch
-    GIT_DEPTH: "0"
-```
 
 ## S3 with GitLab CI/CD
 

@@ -456,11 +456,10 @@ class PagesLayoutTest(WorkspaceTestCase):
 class S3LayoutTest(WorkspaceTestCase):
     def test_missing_optional_coverage_file_keeps_the_normal_report(self):
         workspace = make_workspace(self.base, "missing-diff")
-        targets = json.dumps([dict(S3_TARGET, diff_cover_file="missing.xml")])
+        targets = json.dumps([dict(S3_TARGET, diff_dir="missing")])
         result = run_indexer(workspace, s3_env(COVERAGE_TARGETS=targets))
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("diff coverage skipped", result.stderr)
         summary = (workspace / "public/index.html").read_text()
         self.assertIn(f"runs/{RUN_KEY}/html/index.html", summary)
         self.assertNotIn("diff-cover-", summary)
@@ -858,22 +857,21 @@ class S3LayoutTest(WorkspaceTestCase):
         self.assertNotIn(LEAK, (workspace / "public" / "index.html").read_text(encoding="utf-8"))
         self.assertNotIn(LEAK, (workspace / "public" / "branches" / BRANCH_KEY / "index.html").read_text(encoding="utf-8"))
 
-    def test_missing_html_report_fails_the_job(self):
-        """A job without an HTML report fails instead of publishing an empty run.
-
-        Steps
-        1. Run the indexer in a workspace that has only the summary file.
-        Expected result: exit code 1 and an error naming the missing report.
-        """
-        workspace = self.base / "no-html"
-        workspace.mkdir()
-        write_report(workspace)
+    def test_summary_only_run_has_no_links_to_missing_html(self):
+        workspace = make_workspace(self.base, "no-html")
         shutil.rmtree(workspace / S3_TARGET["html_dir"])
-
         result = run_indexer(workspace, s3_env())
-
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("ERROR: HTML coverage report not found: build/coverage_html_dsp/index.html", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        public = workspace / "public"
+        branch = public / "branches" / BRANCH_KEY
+        run = branch / "runs" / RUN_KEY
+        self.assertIsNone(read_json(run / "coverage-summary.json")["report_path"])
+        for page in [public, branch, branch / "latest", run]:
+            html = (page / "index.html").read_text()
+            self.assertIn("84.32%", html)
+            self.assertNotIn("html/index.html", html)
+            self.assertNotIn("Latest report", html)
+            self.assertNotIn("Open coverage report", html)
 
     def test_summary_without_lines_percent_fails_the_job(self):
         """A summary file in another format fails instead of publishing a run without coverage.
@@ -1368,9 +1366,8 @@ class TemplateScriptTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         files = [
-            "indexer.py", "inputs.py", "s3.py", "history.py", "render.py", "diff_reports.py", "diff_render.py",
+            "indexer.py", "inputs.py", "s3.py", "history.py", "render.py", "diff_reports.py",
             "scripts/publish_s3.sh", "assets/table-sort.js", "assets/style.css", "assets/home.css", "assets/s3.css",
-            "assets/diff.css",
         ]
         calls = read_lines(self.log)
         self.assertEqual(len(calls), len(files))
