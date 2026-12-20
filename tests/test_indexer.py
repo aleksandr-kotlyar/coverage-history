@@ -401,11 +401,11 @@ class PagesLayoutTest(WorkspaceTestCase):
 
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertEqual(second.returncode, 0, second.stderr)
-        self.assertEqual(sha256(workspace / "public" / "index.html"), "956a836e48b80cf40755cda58c2dd0dd9f9a6cf3e78c668eb1f8ff88ac7abd39")
-        self.assertEqual(sha256(workspace / "public" / "app-a" / "index.html"), "1d1701b62e1563f527509e8c5afbf330586eccefb784d8f755795c7c68216fb9")
-        self.assertEqual(sha256(workspace / "public" / "app-a" / "branches" / "feature-x-y" / "index.html"), "41dd44569f08f8d6455ac8da3fe41f6f936331e47337e280824fb0a9e4c5807b")
-        self.assertEqual(sha256(workspace / "public" / "app-b" / "index.html"), "cb6b3770917dbe2ffe44042d7d616851f14b2cef0661bf9d6560513859c9e976")
-        self.assertEqual(sha256(workspace / "public" / "app-b" / "branches" / "feature-x-y" / "index.html"), "d3c09da64255d5a5c245631abcdf8701259be6c3b8debbda0d532cb988ab3ba9")
+        self.assertEqual(sha256(workspace / "public" / "index.html"), "aa87e12ae2fee50fc7874f50717299d871717e6d1fc8956f2d5d92e5cc1550d9")
+        self.assertEqual(sha256(workspace / "public" / "app-a" / "index.html"), "e92bc84816022346b51b3653429bffd86f00e7f007d7cba559edf7f61336c0fe")
+        self.assertEqual(sha256(workspace / "public" / "app-a" / "branches" / "feature-x-y" / "index.html"), "540053837cfb3dde93947e543ec7192446a10dfee6ea3b9d9533fb4b457100f0")
+        self.assertEqual(sha256(workspace / "public" / "app-b" / "index.html"), "fb1aaad8cc21d58b5995760bfc4a14ac4f1655ab0ba2ee084fcac73e4e4f8c81")
+        self.assertEqual(sha256(workspace / "public" / "app-b" / "branches" / "feature-x-y" / "index.html"), "3fce19cf0651bd5e509f6035dec564f8f59ae9eee5ee20cd3435b675d3e0c4ae")
         self.assertEqual(sha256(workspace / ".pages-cache" / "manifests" / "app-a.json"), "12bd7de79802cdbae867fb0891f832a823cad621214fab25bb060862ad876f41")
         self.assertEqual(sha256(workspace / ".pages-cache" / "manifests" / "app-b.json"), "ce6feac090a3075b81e9ab2510fcaca099f11c3f1957502b579bae46e3ec54f5")
 

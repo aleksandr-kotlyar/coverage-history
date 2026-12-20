@@ -4,9 +4,10 @@ body{margin:0;background:#0b1220;color:#e6edf7;font:15px/1.5 -apple-system,Blink
 main{width:min(980px,92%);margin:30px auto 42px}
 a{color:inherit;text-decoration:none}
 a:hover,a:focus-visible{text-decoration:underline}
+a:focus-visible{outline:2px solid currentColor;outline-offset:3px}
 nav,.heading,.switch,.stats,.key,summary,.file,.track{display:flex;align-items:center}
 nav{flex-wrap:wrap;overflow-wrap:anywhere;gap:12px;color:var(--muted);font-size:14px}
-nav a{font-weight:550;color:var(--green)}
+nav a{font-weight:550;color:#8ab8e8}
 nav span{color:#576882}
 .heading,summary,.key{justify-content:space-between}
 .heading{margin:20px 0;gap:12px;flex-wrap:wrap}
