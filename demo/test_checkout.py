@@ -16,6 +16,13 @@ class ShippingTest(unittest.TestCase):
     def test_insured_express(self):
         self.assertEqual(shipping(50, express=True, insured=True), 15)
 
+    def test_signed_weekend_delivery(self):
+        self.assertEqual(shipping(250, express=True, weekend=True, insured=True, signature=True), 18)
+
+    def test_pickup_excludes_delivery_signature(self):
+        with self.assertRaisesRegex(ValueError, "signature"):
+            shipping(20, pickup=True, signature=True)
+
     def test_pickup_excludes_insurance(self):
         with self.assertRaisesRegex(ValueError, "insurance"):
             shipping(20, pickup=True, insured=True)

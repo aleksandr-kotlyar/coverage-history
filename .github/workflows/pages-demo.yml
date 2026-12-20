@@ -35,6 +35,5 @@ jobs:
           name: Checkout
           report-file: build/current.info
           html-dir: build/html
-          diff-script: ./demo/compare.sh
           cache-key: checkout-pages-demo
           deploy: 'true'

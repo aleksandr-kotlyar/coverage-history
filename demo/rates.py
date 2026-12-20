@@ -18,3 +18,9 @@ def insurance_rate(subtotal):
     if subtotal > 200:
         return 8
     return 3
+
+
+def signature_rate(subtotal):
+    if subtotal >= 300:
+        return 0
+    return 4

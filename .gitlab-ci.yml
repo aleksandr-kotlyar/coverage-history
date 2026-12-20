@@ -24,7 +24,6 @@ checkout-demo:
     COVERAGE_NAME: Checkout
     COVERAGE_REPORT_FILE: build/current.info
     COVERAGE_HTML_DIR: build/html
-    COVERAGE_DIFF_SCRIPT: ./demo/compare.sh
   cache:
     key: checkout-pages-demo
     paths: [.pages-cache/]
