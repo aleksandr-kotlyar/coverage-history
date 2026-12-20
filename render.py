@@ -40,6 +40,10 @@ def fmt_default_run(row):
     return f"{fmt_cov(row.get('coverage'))} (#{pipeline_id})" if pipeline_id else "N/A"
 
 
+def coverage_cell(report_dir, value):
+    return link_cell(f"{html.escape(report_dir)}/index.html", fmt_cov(value), css_class="coverage")
+
+
 def diff_cell(row, report_dir, value, default=None, *, highlight=False):
     base = history.commit_sha(default) if default is not None else row.get("prev_commit")
     text = fmt_diff(value)
@@ -62,8 +66,7 @@ def pages_summary(unit_name: str, nav_targets, rows, default_branch: str):
             f"<td>{r.get('created_at', 'N/A')}</td>"
             f"<td><a href='{r['commit_url']}'>{r['short']}</a></td>"
             f"<td><a href='{r['pipeline_url']}'>#{r['pipeline_id']}</a></td>"
-            f"<td><a href='{report_dir}/index.html'>Report</a></td>"
-            f"<td>{fmt_cov(r['coverage'])}</td>"
+            f"{coverage_cell(report_dir, r['coverage'])}"
             f"<td>{fmt_cov(r['prev'])}</td>"
             f"{diff_cell(r, report_dir, r['diff'])}"
             f"<td>{default_cell}</td>"
@@ -82,9 +85,9 @@ def pages_summary(unit_name: str, nav_targets, rows, default_branch: str):
 {REPORT_PAGE_CSS}
 </style></head><body><div class=\"card\"><h1>{unit_name} Coverage</h1>
 <div class=\"nav\">{''.join(nav_links)}</div>
-<p class=\"muted\">Branches with available coverage reports. Click branch to open the collected report.</p>
-<table id="summary-table"><thead><tr><th class="sortable" data-sort-type="string">Branch</th><th class="sortable" data-sort-type="date">Run Date</th><th>Commit</th><th>Pipeline</th><th>Report</th><th>Coverage</th><th>Prev</th><th>Diff</th><th>{default_branch}</th><th>Vs {default_branch}</th></tr></thead><tbody>
-{''.join(lines) if lines else f'<tr><td colspan="10">No {unit_name} reports found.</td></tr>'}
+<p class=\"muted\">Select a branch for its history or a coverage percentage for the full report.</p>
+<table id="summary-table"><thead><tr><th class="sortable" data-sort-type="string">Branch</th><th class="sortable" data-sort-type="date">Run Date</th><th>Commit</th><th>Pipeline</th><th>Coverage</th><th>Prev</th><th>Diff</th><th>{default_branch}</th><th>Vs {default_branch}</th></tr></thead><tbody>
+{''.join(lines) if lines else f'<tr><td colspan="9">No {unit_name} reports found.</td></tr>'}
 </tbody></table></div>
 <script>
 {table_sort_script("summary-table")}
@@ -101,8 +104,7 @@ def pages_branch(unit_name: str, branch: str, rows):
             f"<td>{r.get('created_at', 'N/A')}</td>"
             f"<td><a href='{r['commit_url']}'>{r['short']}</a></td>"
             f"<td><a href='{r['pipeline_url']}'>#{r['pipeline_id']}</a></td>"
-            f"<td><a href='{report_dir}/index.html'>Report</a></td>"
-            f"<td>{fmt_cov(r['coverage'])}</td>"
+            f"{coverage_cell(report_dir, r['coverage'])}"
             f"<td>{fmt_cov(r['prev'])}</td>"
             f"{diff_cell(r, report_dir, r['diff'])}"
             "</tr>"
@@ -114,8 +116,8 @@ def pages_branch(unit_name: str, branch: str, rows):
 {PAGES_HISTORY_CSS}
 </style></head><body><div class=\"card\"><h1>{unit_name} Branch History: {branch}</h1>
 <div class=\"nav\"><a class=\"btn\" href=\"../../\">Back to Summary</a></div>
-<table id="history-table"><thead><tr><th class="sortable" data-sort-type="date">Run Date</th><th>Commit</th><th>Pipeline</th><th>Report</th><th>Coverage</th><th>Prev</th><th>Diff</th></tr></thead><tbody>
-{''.join(lines) if lines else '<tr><td colspan="7">No branch history found.</td></tr>'}
+<table id="history-table"><thead><tr><th class="sortable" data-sort-type="date">Run Date</th><th>Commit</th><th>Pipeline</th><th>Coverage</th><th>Prev</th><th>Diff</th></tr></thead><tbody>
+{''.join(lines) if lines else '<tr><td colspan="6">No branch history found.</td></tr>'}
 </tbody></table></div>
 <script>
 {table_sort_script("history-table")}
@@ -190,7 +192,7 @@ def s3_run_cells(row, run_dir: str, pipeline_base: str) -> str:
         text_cell(fmt_run_date(row.get("created_at")))
         + text_cell(row["commit_short_sha"])
         + pipeline
-        + link_cell(f"{run_dir}/html/index.html", fmt_cov(row.get("coverage")), css_class="coverage")
+        + coverage_cell(f"{run_dir}/html", row.get("coverage"))
         + text_cell(fmt_cov(row.get("prev")))
         + diff_cell(row, run_dir, row.get("diff"))
     )
