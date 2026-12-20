@@ -25,9 +25,9 @@ On S3, **Latest report** opens the newest run’s HTML when available.
 
 | Where to publish | Integration | Where to find it |
 | --- | --- | --- |
-| [GitLab Pages](#gitlab-pages) | [GitLab CI/CD component](templates/coverage-pages.yml) | [GitLab CI/CD Catalog](https://gitlab.com/explore/catalog/aleksandr-kotlyar/coverage-history) |
+| [GitLab Pages](#gitlab-pages) | [GitLab CI/CD component](templates/pages.yml) | [GitLab CI/CD Catalog](https://gitlab.com/explore/catalog/aleksandr-kotlyar/coverage-history) |
 | [S3 or MinIO](#s3-with-gitlab-cicd) | [GitLab CI/CD template](ci/s3-publish.gitlab-ci.yml) | Available. Tested with GitLab CI and MinIO. |
-| [S3 or MinIO](#coverage-s3) | [GitLab CI/CD component](templates/coverage-s3.yml) | [GitLab CI/CD Catalog](https://gitlab.com/explore/catalog/aleksandr-kotlyar/coverage-history) |
+| [S3 or MinIO](#s3) | [GitLab CI/CD component](templates/s3.yml) | [GitLab CI/CD Catalog](https://gitlab.com/explore/catalog/aleksandr-kotlyar/coverage-history) |
 | [S3 or MinIO](#s3-with-github-actions) | [GitHub Action](action.yml) | [GitHub Marketplace](https://github.com/marketplace/actions/coverage-history-for-s3) |
 | [GitHub Pages](#github-pages) | [GitHub Action](actions/pages/action.yml) | [Live workflow](https://github.com/aleksandr-kotlyar/coverage-history/blob/demo/pages/.github/workflows/pages-demo.yml) |
 
@@ -178,22 +178,26 @@ The dashboard defaults to `coverage/<owner>/<repository>/unit/index.html`. Overr
 
 ## GitLab Pages
 
-### coverage-pages
+### pages
 
 On [GitLab 18.7+](https://docs.gitlab.com/ci/components/#use-component-context-in-components),
 save the report and optional HTML as artifacts of the `unit` job. The component
-downloads the indexer at the selected commit and publishes a site in the `deploy` stage.
+creates the `publish-pages` job and fetches the indexer at the selected commit.
 
 ```yaml
+stages: [test, coverage-history]
+
 include:
-  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/coverage-pages@v0.3.0
+  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/pages@v0.3.0
     inputs:
+      stage: coverage-history
       indexer-project: "90411707"
       coverage-job: unit
       report-file: build/coverage.info
       html-dir: build/html
 ```
 
+If your pipeline already has a `deploy` stage, omit the `stages` and `stage` lines.
 The job publishes from the default branch. Override `rules` to include other
 trusted branches. For comparisons, use an `image` with Python 3, curl, Git and
 `genhtml`, or install LCOV as in the [live pipeline](https://gitlab.com/aleksandr-kotlyar/coverage-history/-/blob/demo/pages/.gitlab-ci.yml).
@@ -204,7 +208,7 @@ Clearing the cache loses history. Use S3 for persistent storage.
 
 ## S3 component for GitLab
 
-### coverage-s3
+### s3
 
 On [GitLab 18.7+](https://docs.gitlab.com/ci/components/#use-component-context-in-components),
 include the component from the [GitLab.com mirror](https://gitlab.com/aleksandr-kotlyar/coverage-history).
@@ -214,9 +218,12 @@ Use the mirror’s numeric project ID for `indexer-project`. The component downl
 its Python modules and publisher at the exact SHA selected by the include.
 
 ```yaml
+stages: [test, coverage-history]
+
 include:
-  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/coverage-s3@v0.3.0
+  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/s3@v0.3.0
     inputs:
+      stage: coverage-history
       indexer-project: "90411707"
       image: $COVERAGE_PUBLISH_IMAGE
       coverage-job: unit
@@ -224,9 +231,9 @@ include:
       html-dir: build/html
 ```
 
-This creates `coverage-s3-unit` in the `deploy` stage for the default branch. The
-component fails the pipeline on publication errors. Use a different `service` for each
-include. For automatic comparisons, include Git and `genhtml` in the job image.
+This creates `publish-s3-unit` on the default branch. The stage defaults to `deploy`.
+Each `service` gets its own job and history. Publication errors fail the pipeline.
+For automatic comparisons, include Git and `genhtml` in the job image.
 
 ## S3 with GitLab CI/CD
 

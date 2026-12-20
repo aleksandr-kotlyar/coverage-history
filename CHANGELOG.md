@@ -2,8 +2,9 @@
 
 ## v0.3.0
 
-- Publish reports to GitLab Pages with the `coverage-pages` component.
+- Publish reports to GitLab Pages with the `pages` component.
   It fetches the indexer at the selected revision and keeps history in the GitLab cache.
+- Rename the GitLab component `coverage-s3` to `s3` and its job to `publish-s3-<service>`.
 
 ## v0.2.0
 

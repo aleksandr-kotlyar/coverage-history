@@ -43,7 +43,7 @@ spec:
 include:
   - local: /ci/s3-publish.gitlab-ci.yml
 
-"coverage-s3-$[[ inputs.service ]]":
+"publish-s3-$[[ inputs.service ]]":
   extends: .coverage_publish_s3
   stage: $[[ inputs.stage ]]
   image: $[[ inputs.image ]]

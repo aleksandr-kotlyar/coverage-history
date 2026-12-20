@@ -17,7 +17,7 @@ publish-component:
   rules:
     - if: '$CI_COMMIT_TAG'
   script:
-    - echo "Publishing coverage-pages and coverage-s3 $CI_COMMIT_TAG"
+    - echo "Publishing pages and s3 $CI_COMMIT_TAG"
   release:
     tag_name: '$CI_COMMIT_TAG'
     description: 'Coverage History $CI_COMMIT_TAG for GitLab Pages, S3 and MinIO. See the [changelog]($CI_PROJECT_URL/-/blob/$CI_COMMIT_TAG/CHANGELOG.md).'
