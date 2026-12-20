@@ -1,4 +1,6 @@
-def express_rate(subtotal):
+def express_rate(subtotal, weekend):
+    if weekend:
+        return 18
     if subtotal >= 100:
         return 0
     return 12
