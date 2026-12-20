@@ -91,7 +91,7 @@ to read the indexer. Keep the two Git refs in sync.
 include:
   - project: aleksandr-kotlyar/coverage-history
     file: /ci/s3-publish.gitlab-ci.yml
-    ref: "a3c17cb936d72a053f3683bc7d49b5c271eda73d"
+    ref: "v0.3.0"
 
 coverage_s3:
   extends: .coverage_publish_s3
@@ -102,7 +102,7 @@ coverage_s3:
     GIT_STRATEGY: fetch
     GIT_DEPTH: "0"
     COVERAGE_INDEXER_PROJECT: "90411707"
-    COVERAGE_INDEXER_REF: "a3c17cb936d72a053f3683bc7d49b5c271eda73d"
+    COVERAGE_INDEXER_REF: "v0.3.0"
     COVERAGE_SERVICE: unit
     COVERAGE_REPORT_FILE: build/coverage.info
   rules:
