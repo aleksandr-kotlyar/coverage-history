@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.3.0
+
+- Publish reports to GitLab Pages with the `coverage-pages` component.
+  It fetches the indexer at the selected revision and keeps history in the GitLab cache.
+
 ## v0.2.0
 
 - Read line coverage directly from LCOV, XML and JSON reports with `report-file`.
