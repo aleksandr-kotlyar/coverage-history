@@ -12,10 +12,13 @@ spec:
     targets:
       description: JSON array containing one coverage target.
     stage:
+      description: Pipeline stage for publication.
       default: deploy
     prefix:
+      description: Root directory in the bucket.
       default: coverage
     rules:
+      description: Rules for the publication job. Defaults to the default branch.
       type: array
       default:
         - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'

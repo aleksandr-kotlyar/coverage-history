@@ -19,8 +19,8 @@ On the branch page, **Latest report** always opens the newest report.
 | --- | --- | --- |
 | [GitLab Pages](#gitlab-pages) | GitLab CI/CD job | Available. Keep multiple targets in one site. |
 | [S3 or MinIO](#s3-with-gitlab-cicd) | [GitLab CI/CD template](templates/s3-publish.gitlab-ci.yml) | Available. Tested with GitLab CI and MinIO. |
-| [S3 or MinIO](#coverage-s3) | [GitLab CI/CD component](templates/coverage-s3.yml) | Tested with GitLab CI and MinIO. |
-| [S3 or MinIO](#s3-with-github-actions) | [GitHub Action](actions/s3/action.yml) | Preview |
+| [S3 or MinIO](#coverage-s3) | [GitLab CI/CD component](templates/coverage-s3.yml) | [v0.1.0](CHANGELOG.md) |
+| [S3 or MinIO](#s3-with-github-actions) | [GitHub Action](action.yml) | [v0.1.0](CHANGELOG.md) |
 | [GitHub Pages](#github-pages) | [GitHub Action](actions/pages/action.yml) | Preview |
 
 ## Try it locally
@@ -114,8 +114,8 @@ numbers for comparisons without a report. Existing reports keep their links.
 
 ## GitHub Actions
 
-Use a Linux runner with Python 3. Replace `YOUR_SHA` with a commit of this repository
-containing the actions. On pull requests the actions use the source branch and head SHA.
+Use a Linux runner with Python 3. For an immutable pin, replace `v0.1.0` with the
+full release commit SHA. On pull requests the actions use the source branch and head SHA.
 On pushes they use the ref name and push SHA. Reruns keep the same workflow run ID.
 
 ### GitHub Pages
@@ -144,7 +144,7 @@ publish-pages:
         name: unit
         path: build
     - id: coverage
-      uses: aleksandr-kotlyar/coverage-history/actions/pages@YOUR_SHA
+      uses: aleksandr-kotlyar/coverage-history/actions/pages@v0.1.0
       with:
         targets: '[{"app":"shop","name":"Checkout","job_name":"unit"}]'
         deploy: 'true'
@@ -164,7 +164,7 @@ Use a hostname without the scheme for `S3_HOST`. Never pass storage credentials 
 untrusted pull requests.
 
 ```yaml
-- uses: aleksandr-kotlyar/coverage-history/actions/s3@YOUR_SHA
+- uses: aleksandr-kotlyar/coverage-history@v0.1.0
   with:
     service: unit
     targets: '[{"app":"shop","name":"Checkout","job_name":"unit"}]'
@@ -175,6 +175,7 @@ untrusted pull requests.
       secret_key = ${{ secrets.S3_SECRET_KEY }}
 ```
 
+The existing `aleksandr-kotlyar/coverage-history/actions/s3@v0.1.0` path also works.
 The dashboard defaults to `coverage/<owner>/<repository>/unit/index.html`. Override
 `prefix` or `project` to choose another path. Both S3 integrations use the same
 [publisher](scripts/publish_s3.sh) and s3cfg format.
@@ -222,16 +223,18 @@ must survive cache eviction.
 ### coverage-s3
 
 On [GitLab 18.7+](https://docs.gitlab.com/ci/components/#use-component-context-in-components),
-mirror this repository and use the component directly by commit SHA. Set up the
+include the component from the [GitLab.com mirror](https://gitlab.com/aleksandr-kotlyar/coverage-history).
+On a self-managed instance, mirror the project locally and substitute its path and numeric ID.
+Set up the
 [bucket, s3cfg file, image and job token](#s3-with-gitlab-cicd) as described below.
 Use the mirror's numeric project ID for `indexer-project`. The component downloads
 its Python modules and publisher at the exact SHA selected by the include.
 
 ```yaml
 include:
-  - component: $CI_SERVER_FQDN/your-group/coverage-history/coverage-s3@YOUR_SHA
+  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/coverage-s3@v0.1.0
     inputs:
-      indexer-project: "12345"
+      indexer-project: "90411707"
       image: $COVERAGE_PUBLISH_IMAGE
       coverage-job: unit
       service: unit
@@ -241,6 +244,17 @@ include:
 This creates `coverage-s3-unit` in the `deploy` stage for the default branch. The
 component fails the pipeline on publication errors. Use a different `service` for each
 include. Optional inputs are `stage`, `prefix` and a GitLab `rules` array.
+
+The publisher skips checkout by default. To enable [diff coverage](#optional-coverage-of-changed-lines),
+add `diff_cover_file` to the target, include that file in the unit job's artifacts,
+use an image with Git and diff-cover, and override the generated job for your service.
+
+```yaml
+coverage-s3-unit:
+  variables:
+    GIT_STRATEGY: fetch
+    GIT_DEPTH: "0"
+```
 
 ## S3 with GitLab CI/CD
 
