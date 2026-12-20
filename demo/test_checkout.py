@@ -13,6 +13,9 @@ class ShippingTest(unittest.TestCase):
     def test_express_delivery(self):
         self.assertEqual(shipping(50, express=True), 12)
 
+    def test_insured_express(self):
+        self.assertEqual(shipping(50, express=True, insured=True), 15)
+
     def test_weekend_delivery(self):
         self.assertEqual(shipping(50, express=True, weekend=True), 18)
 
