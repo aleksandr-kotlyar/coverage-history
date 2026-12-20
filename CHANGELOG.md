@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.4.0
+
+- Choose Light or Dark on the dashboard. The default follows your system theme.
+- Apply the same choice to supported HTML reports and diffs on Pages and S3.
+  See [supported generators](docs/reference.md#light-and-dark-themes).
+
 ## v0.3.0
 
 - Generate the full HTML report from LCOV with Git and `genhtml` when `html-dir` is omitted.
