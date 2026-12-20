@@ -148,9 +148,8 @@ def run(coverage_targets, ci):
     run_dir = public / "branches" / key / "runs" / run_key
     shutil.rmtree(run_dir, ignore_errors=True)
     run_dir.mkdir(parents=True)
-    if html_dir and (html_dir / "index.html").is_file():
-        shutil.copytree(html_dir, run_dir / "html")
-    else:
+    current_file = diff_reports.input_file(target)
+    if not diff_reports.publish_html(target, html_dir, current_file, run_dir / "html"):
         record["report_path"] = None
         record["has_report"] = False
 
@@ -161,7 +160,6 @@ def run(coverage_targets, ci):
         and r.get("project") == context["project"]
         and r.get("service") == context["service"]
     ]
-    current_file = diff_reports.input_file(target)
     if current_file:
         state.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(current_file, state / "input")

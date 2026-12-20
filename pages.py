@@ -45,8 +45,8 @@ def update_with_current_run(target: dict, ci: dict, reports_dir: Path, manifests
     dst = reports_dir / unit / slug / pipeline_id
     shutil.rmtree(dst, ignore_errors=True)
     dst.mkdir(parents=True, exist_ok=True)
-    if has_html:
-        shutil.copytree(src, dst, dirs_exist_ok=True)
+    current_file = diff_reports.input_file(target)
+    diff_reports.publish_html(target, src, current_file, dst)
 
     manifest = manifests_dir / f"{unit}.json"
     rows = load_manifest(manifest)
@@ -67,7 +67,6 @@ def update_with_current_run(target: dict, ci: dict, reports_dir: Path, manifests
     )
     # Input files belong to the CI cache, never to the public Pages tree.
     inputs = reports_dir.parent / "inputs" / unit
-    current_file = diff_reports.input_file(target)
     if current_file and history.PIPELINE_ID_RE.fullmatch(pipeline_id):
         inputs.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(current_file, inputs / pipeline_id)

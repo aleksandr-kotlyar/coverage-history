@@ -2,10 +2,10 @@ name: Coverage History for S3
 description: Publish a coverage report and update the branch dashboard with s5cmd.
 inputs:
   report-file:
-    description: LCOV, XML or JSON report. LCOV comparisons run automatically with git and genhtml.
+    description: LCOV, XML or JSON report. Git and genhtml enable full HTML and comparisons for LCOV.
     default: ''
   html-dir:
-    description: Directory containing index.html and its assets.
+    description: Optional directory with index.html and assets. Takes precedence over generated HTML.
     default: ''
   app:
     description: App ID for comparisons. Defaults to the repository name.
