@@ -1,12 +1,13 @@
-stages: [test, deploy]
+stages: [test, coverage-history]
 
 workflow:
   rules:
     - if: '$CI_COMMIT_BRANCH == "demo/pages"'
 
 include:
-  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/coverage-pages@v0.3.0
+  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/pages@v0.3.0
     inputs:
+      stage: coverage-history
       indexer-project: "90411707"
       coverage-job: checkout-demo
       app: checkout
