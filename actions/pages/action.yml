@@ -2,7 +2,7 @@ name: Coverage History for GitHub Pages
 description: Build a coverage dashboard, upload a Pages artifact and optionally deploy it.
 inputs:
   report-file:
-    description: Original LCOV, XML or JSON coverage report.
+    description: LCOV, XML or JSON report. LCOV comparisons run automatically with git and genhtml.
     default: ''
   html-dir:
     description: Directory containing index.html and its assets.
@@ -14,7 +14,7 @@ inputs:
     description: Dashboard title. Defaults to app.
     default: ''
   diff-script:
-    description: Trusted executable to compare two reports and write HTML.
+    description: Trusted executable to generate HTML comparisons instead of automatic genhtml.
     required: false
     default: ''
   targets:

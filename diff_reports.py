@@ -1,6 +1,8 @@
-"""Publish prebuilt comparisons or run a tool selected by the CI workflow."""
+"""Publish prebuilt comparisons, a project's own diff, or an LCOV comparison."""
 
+import html
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,15 +22,64 @@ def comparison_bases(rows, current, default_branch):
         yield max(default, key=order, default={})
 
 
+def lcov_sources(path):
+    # genhtml embeds source text in its output. Only use paths inside the checkout.
+    root = Path.cwd()
+    files = set()
+    try:
+        with path.open(encoding="utf-8-sig") as stream:
+            for line in stream:
+                if not files and line.lstrip().startswith(("<", "{", "lines ")):
+                    return set()
+                if line.startswith("SF:"):
+                    source = Path(line[3:].strip()).resolve().relative_to(root)
+                    if not source.parts or ".git" in source.parts:
+                        return set()
+                    files.add(str(source))
+    except (OSError, ValueError, RuntimeError):
+        return set()
+    return files
+
+
 def input_file(target):
-    source = target.get("diff_input")
-    if os.environ.get("COVERAGE_DIFF_SCRIPT") and target.get("report_file"):
-        source = target["report_file"]
-    if source:
-        path = Path(source)
-        if path.is_file():
-            return path.resolve()
+    source = target.get("diff_input") or target.get("report_file")
+    if not source:
+        return
+    path = Path(source)
+    if not path.is_file():
         print("WARNING: comparison input not found, skipping generation", file=sys.stderr)
+        return
+    if target.get("diff_input") or os.environ.get("COVERAGE_DIFF_SCRIPT"):
+        return path.resolve()
+    if shutil.which("genhtml") and shutil.which("git") and lcov_sources(path):
+        return path.resolve()
+
+
+def genhtml_command(env, name, current_file, base_file, output):
+    commits = (env["COVERAGE_BASE_SHA"], env["COVERAGE_COMMIT_SHA"])
+    if not all(re.fullmatch(r"[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?", sha) for sha in commits):
+        raise ValueError("missing or invalid commit SHA")
+    current, previous = lcov_sources(current_file), lcov_sources(base_file)
+    if not current or not previous:
+        raise ValueError("expected LCOV for both runs with source paths in this checkout")
+
+    # Never embed untracked CI artifacts or credentials named by an input file.
+    tracked = subprocess.check_output(["git", "ls-files", "-z"], env=env)
+    if not current.issubset(os.fsdecode(tracked).split("\0")):
+        raise ValueError("LCOV sources must be tracked in this checkout")
+
+    patch = output.parent / "changes.patch"
+    git = ["git", "--literal-pathspecs", "diff", "--no-prefix", "--no-color", "--no-ext-diff",
+           "--no-textconv", *commits, "--", *sorted(current | previous)]
+    with patch.open("wb") as stream:
+        subprocess.run(git, env=env, stdout=stream, check=True)
+    title = (f"{name} #{env['COVERAGE_PIPELINE_ID']} vs "
+             f"{env['COVERAGE_BASE_BRANCH']} #{env['COVERAGE_BASE_PIPELINE_ID']}")
+    command = ["genhtml", current_file, "--baseline-file", base_file, "--title", html.escape(title), "-o", output]
+    # genhtml rejects an empty patch. Tests alone can still change coverage.
+    if patch.stat().st_size:
+        command.extend(["--diff-file", patch])
+    return command
 
 
 def generate(script, target, ci, base, current_file, base_file, output):
@@ -45,8 +96,9 @@ def generate(script, target, ci, base, current_file, base_file, output):
     )
     output.mkdir()
     try:
-        subprocess.run([script], env=env, check=True)
-    except (OSError, subprocess.CalledProcessError) as exc:
+        command = [script] if script else genhtml_command(env, target["name"], current_file, base_file, output)
+        subprocess.run(command, env=env, check=True)
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"WARNING: comparison against #{base['pipeline_id']} failed: {exc}", file=sys.stderr)
         return False
     return (output / "index.html").is_file()
@@ -54,7 +106,8 @@ def generate(script, target, ci, base, current_file, base_file, output):
 
 def publish(target, current, rows, ci, destination, current_file, restore):
     script = os.environ.get("COVERAGE_DIFF_SCRIPT")
-    if current.get("coverage") is None or not (target.get("diff_dir") or (script and current_file)):
+    can_generate = current_file and (script or target.get("report_file"))
+    if current.get("coverage") is None or not (target.get("diff_dir") or can_generate):
         return
     for base in comparison_bases(rows, current, ci["default_branch"]):
         pipeline = str(base.get("pipeline_id", ""))
@@ -64,7 +117,7 @@ def publish(target, current, rows, ci, destination, current_file, restore):
         dest = destination / "diff" / pipeline
         if source and (source / "index.html").is_file():
             shutil.copytree(source, dest)
-        elif script and current_file and base.get("has_diff_input"):
+        elif can_generate and base.get("has_diff_input"):
             with TemporaryDirectory() as tmp:
                 baseline = Path(tmp) / ("base" + current_file.suffix)
                 output = Path(tmp) / "html"
