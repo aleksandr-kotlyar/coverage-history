@@ -24,3 +24,9 @@ def signature_rate(subtotal):
     if subtotal >= 300:
         return 0
     return 4
+
+
+def gift_rate(subtotal):
+    if subtotal >= 150:
+        return 0
+    return 2

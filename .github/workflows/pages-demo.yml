@@ -25,11 +25,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends libcapture-tiny-perl libdatetime-perl libjson-perl libperlio-gzip-perl libtimedate-perl
           python3 -m venv "$RUNNER_TEMP/demo"
           source "$RUNNER_TEMP/demo/bin/activate"
+          . demo/lcov.sh
           . demo/coverage.sh
           echo "$tools/lcov-2.6/bin" >> "$GITHUB_PATH"
           echo "COVERAGE_BRANCH=$(cat demo/branch)" >> "$GITHUB_ENV"
       - id: coverage
-        uses: ./actions/pages
+        uses: aleksandr-kotlyar/coverage-history/actions/pages@v0.3.0
         with:
           app: checkout
           name: Checkout

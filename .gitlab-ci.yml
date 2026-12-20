@@ -1,49 +1,40 @@
-stages: [test, release]
+stages: [test, deploy]
 
 workflow:
   rules:
     - if: '$CI_COMMIT_BRANCH == "demo/pages"'
-    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\//'
+
+include:
+  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/coverage-pages@v0.3.0
+    inputs:
+      indexer-project: "90411707"
+      coverage-job: checkout-demo
+      app: checkout
+      name: Checkout
+      report-file: build/current.info
+      html-dir: build/html
+      cache-key: checkout-pages-demo
+      rules:
+        - if: '$CI_COMMIT_BRANCH == "demo/pages"'
+
+default:
+  before_script:
+    - apt-get update -qq
+    - apt-get install -y --no-install-recommends libcapture-tiny-perl libdatetime-perl libjson-perl libperlio-gzip-perl libtimedate-perl
+    - . demo/lcov.sh
+    - export COVERAGE_BRANCH="$(cat demo/branch)"
 
 test:
   stage: test
   image: python:3.12
+  before_script: []
   script:
     - python -m unittest discover -s tests
 
 checkout-demo:
   stage: test
   image: python:3.12
-  rules:
-    - if: '$CI_COMMIT_BRANCH == "demo/pages"'
-  variables:
-    GIT_DEPTH: "0"
-    COVERAGE_REQUIRE_REPORT: "true"
-    COVERAGE_APP: checkout
-    COVERAGE_NAME: Checkout
-    COVERAGE_REPORT_FILE: build/current.info
-    COVERAGE_HTML_DIR: build/html
-  cache:
-    key: checkout-pages-demo
-    paths: [.pages-cache/]
-  resource_group: coverage-pages
   script:
-    - apt-get update -qq
-    - apt-get install -y --no-install-recommends libcapture-tiny-perl libdatetime-perl libjson-perl libperlio-gzip-perl libtimedate-perl
     - . demo/coverage.sh
-    - export COVERAGE_BRANCH="$(cat demo/branch)"
-    - python3 indexer.py
-  pages:
-    publish: public
-
-publish-component:
-  stage: release
-  image: registry.gitlab.com/gitlab-org/cli:latest
-  rules:
-    - if: '$CI_COMMIT_TAG'
-  script:
-    - echo "Publishing coverage-s3 $CI_COMMIT_TAG"
-  release:
-    tag_name: '$CI_COMMIT_TAG'
-    description: 'Coverage History $CI_COMMIT_TAG for S3 and MinIO. See the [changelog]($CI_PROJECT_URL/-/blob/$CI_COMMIT_TAG/CHANGELOG.md).'
+  artifacts:
+    paths: [build/current.info, build/html/]

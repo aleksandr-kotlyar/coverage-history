@@ -16,6 +16,12 @@ class ShippingTest(unittest.TestCase):
     def test_insured_express(self):
         self.assertEqual(shipping(50, express=True, insured=True), 15)
 
+    def test_free_signature(self):
+        self.assertEqual(shipping(300, signature=True), 0)
+
+    def test_gift_wrapping(self):
+        self.assertEqual(shipping(20, gift=True), 7)
+
     def test_signed_weekend_delivery(self):
         self.assertEqual(shipping(250, express=True, weekend=True, insured=True, signature=True), 18)
 
