@@ -13,6 +13,4 @@ python3 -m pip install -q coverage==7.13.4
 python3 -m coverage run --include=demo/checkout.py,demo/rates.py -m unittest discover -s demo
 mkdir -p build
 python3 -m coverage lcov -o build/current.info
-total=$(python3 -m coverage report --format=total --precision=2)
-echo "lines $total%" | tee build/coverage-summary_unit.txt
 genhtml build/current.info --title Checkout -o build/coverage_html_unit
