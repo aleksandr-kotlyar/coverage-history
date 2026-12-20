@@ -23,20 +23,20 @@ On S3, **Latest report** opens the newest run’s HTML when available.
 
 ## Hosting and integrations
 
-| Where to publish | Integration | Status |
+| Where to publish | Integration | Where to find it |
 | --- | --- | --- |
-| [GitLab Pages](#gitlab-pages) | GitLab CI/CD job | Available. Keep multiple targets in one site. |
+| [GitLab Pages](#gitlab-pages) | [GitLab CI/CD component](templates/pages.yml) | [GitLab CI/CD Catalog](https://gitlab.com/explore/catalog/aleksandr-kotlyar/coverage-history) |
 | [S3 or MinIO](#s3-with-gitlab-cicd) | [GitLab CI/CD template](ci/s3-publish.gitlab-ci.yml) | Available. Tested with GitLab CI and MinIO. |
-| [S3 or MinIO](#coverage-s3) | [GitLab CI/CD component](templates/coverage-s3.yml) | [GitLab CI/CD Catalog](https://gitlab.com/explore/catalog/aleksandr-kotlyar/coverage-history) |
+| [S3 or MinIO](#s3) | [GitLab CI/CD component](templates/s3.yml) | [GitLab CI/CD Catalog](https://gitlab.com/explore/catalog/aleksandr-kotlyar/coverage-history) |
 | [S3 or MinIO](#s3-with-github-actions) | [GitHub Action](action.yml) | [GitHub Marketplace](https://github.com/marketplace/actions/coverage-history-for-s3) |
-| [GitHub Pages](#github-pages) | [GitHub Action](actions/pages/action.yml) | Preview |
+| [GitHub Pages](#github-pages) | [GitHub Action](actions/pages/action.yml) | [Live workflow](https://github.com/aleksandr-kotlyar/coverage-history/blob/demo/pages/.github/workflows/pages-demo.yml) |
 
 ## Connect your coverage job
 
 Set `report-file` to the file your coverage tool produces. The indexer detects
 the format and reads line coverage. Add `html-dir` to link the percentage to your
 HTML report. The directory must contain `index.html`. In GitHub Actions these
-settings go under `with`. In the GitLab component they go under `inputs`.
+settings go under `with`. In GitLab components they go under `inputs`.
 
 ```yaml
 report-file: build/coverage.info
@@ -82,7 +82,7 @@ The first run stores a baseline. Missing commits, tools or baselines leave the
 corresponding delta as text. `html-dir` is optional and supplies the full report.
 
 In GitHub Actions use `actions/checkout` with `fetch-depth: 0` before publishing.
-The GitLab component fetches full history. For a standalone GitLab template job
+Both GitLab components fetch full history. For a standalone GitLab template job
 set `GIT_STRATEGY: fetch` and `GIT_DEPTH: "0"`.
 
 To use another tool, set `diff-script` (`COVERAGE_DIFF_SCRIPT` in CLI jobs) to
@@ -139,7 +139,7 @@ publish-pages:
         name: unit
         path: build
     - id: coverage
-      uses: aleksandr-kotlyar/coverage-history/actions/pages@v0.2.0
+      uses: aleksandr-kotlyar/coverage-history/actions/pages@v0.3.0
       with:
         report-file: build/coverage.info
         html-dir: build/html
@@ -160,7 +160,7 @@ Use a hostname without the scheme for `S3_HOST`. Never pass storage credentials 
 untrusted pull requests.
 
 ```yaml
-- uses: aleksandr-kotlyar/coverage-history@v0.2.0
+- uses: aleksandr-kotlyar/coverage-history@v0.3.0
   with:
     report-file: build/coverage.info
     html-dir: build/html
@@ -171,54 +171,44 @@ untrusted pull requests.
       secret_key = ${{ secrets.S3_SECRET_KEY }}
 ```
 
-You can also use `aleksandr-kotlyar/coverage-history/actions/s3@v0.2.0`.
+You can also use `aleksandr-kotlyar/coverage-history/actions/s3@v0.3.0`.
 The dashboard defaults to `coverage/<owner>/<repository>/unit/index.html`. Override
 `prefix` or `project` to choose another path. Both S3 integrations use the same
 [publisher](scripts/publish_s3.sh) and s3cfg format.
 
 ## GitLab Pages
 
-The default `pages` layout links all targets from `public/index.html`. Each target has
-a summary at `<app>/index.html` and a history at `<app>/branches/<branch-slug>/index.html`.
-Copy the top-level Python files and `assets/` from this repository into
-`tools/coverage-history/` in your project. You can omit `s3.py`. Add this
-job to your pipeline on [GitLab 17.10 or later](https://docs.gitlab.com/ci/yaml/#pagespublish).
+### pages
+
+On [GitLab 18.7+](https://docs.gitlab.com/ci/components/#use-component-context-in-components),
+save the report and optional HTML as artifacts of the `unit` job. The component
+creates the `publish-pages` job and fetches the indexer at the selected commit.
 
 ```yaml
-coverage_pages:
-  stage: deploy
-  image: python:3.12
-  needs: [{ job: unit, artifacts: true }]
-  variables:
-    GIT_DEPTH: "0"
-    COVERAGE_REPORT_FILE: build/coverage.info
-    COVERAGE_HTML_DIR: build/html
-  cache:
-    key: coverage-history
-    paths: [.pages-cache/]
-  resource_group: coverage-pages
-  script:
-    - export COVERAGE_BRANCH="${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-$CI_COMMIT_REF_NAME}"
-    - python3 tools/coverage-history/indexer.py
-  pages:
-    publish: public
-  rules:
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+stages: [test, coverage-history]
+
+include:
+  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/pages@v0.3.0
+    inputs:
+      stage: coverage-history
+      indexer-project: "90411707"
+      coverage-job: unit
+      report-file: build/coverage.info
+      html-dir: build/html
 ```
 
-For line-by-line comparisons, use an image with Git and `genhtml`.
-This example publishes only the default branch. To include trusted merge requests,
-adjust the rules for both jobs. Use **one shared cache** for the branches you want to
-compare. [GitLab cache separation](https://docs.gitlab.com/ci/caching/#cache-key-names)
+If your pipeline already has a `deploy` stage, omit the `stages` and `stage` lines.
+The job publishes from the default branch. Override `rules` to include other
+trusted branches. For comparisons, use an `image` with Python 3, curl, Git and
+`genhtml`, or install LCOV as in the [live pipeline](https://gitlab.com/aleksandr-kotlyar/coverage-history/-/blob/demo/pages/.gitlab-ci.yml).
+
+Use the same `cache-key` for runs you want to compare. [GitLab cache separation](https://docs.gitlab.com/ci/caching/#cache-key-names)
 can give protected and unprotected branches different histories even with the same key.
+Clearing the cache loses history. Use S3 for persistent storage.
 
-Cache all of `.pages-cache/`, including the raw inputs used for comparisons. A [resource group](https://docs.gitlab.com/ci/resource_groups/)
-serializes writes, but clearing the cache still loses history. Choose S3 if the history
-must survive cache eviction.
+## S3 component for GitLab
 
-## Components
-
-### coverage-s3
+### s3
 
 On [GitLab 18.7+](https://docs.gitlab.com/ci/components/#use-component-context-in-components),
 include the component from the [GitLab.com mirror](https://gitlab.com/aleksandr-kotlyar/coverage-history).
@@ -228,9 +218,12 @@ Use the mirror’s numeric project ID for `indexer-project`. The component downl
 its Python modules and publisher at the exact SHA selected by the include.
 
 ```yaml
+stages: [test, coverage-history]
+
 include:
-  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/coverage-s3@v0.2.0
+  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/s3@v0.3.0
     inputs:
+      stage: coverage-history
       indexer-project: "90411707"
       image: $COVERAGE_PUBLISH_IMAGE
       coverage-job: unit
@@ -238,9 +231,9 @@ include:
       html-dir: build/html
 ```
 
-This creates `coverage-s3-unit` in the `deploy` stage for the default branch. The
-component fails the pipeline on publication errors. Use a different `service` for each
-include. For automatic comparisons, include Git and `genhtml` in the job image.
+This creates `publish-s3-unit` on the default branch. The stage defaults to `deploy`.
+Each `service` gets its own job and history. Publication errors fail the pipeline.
+For automatic comparisons, include Git and `genhtml` in the job image.
 
 ## S3 with GitLab CI/CD
 
@@ -260,7 +253,7 @@ dashboard and uploads reports before updating links. It never deletes objects.
 include:
   - project: aleksandr-kotlyar/coverage-history
     file: /ci/s3-publish.gitlab-ci.yml
-    ref: "v0.2.0"
+    ref: "v0.3.0"
 
 coverage_s3:
   extends: .coverage_publish_s3
@@ -271,7 +264,7 @@ coverage_s3:
     GIT_STRATEGY: fetch
     GIT_DEPTH: "0"
     COVERAGE_INDEXER_PROJECT: "90411707"
-    COVERAGE_INDEXER_REF: "v0.2.0"
+    COVERAGE_INDEXER_REF: "v0.3.0"
     COVERAGE_SERVICE: unit
     COVERAGE_REPORT_FILE: build/coverage.info
     COVERAGE_HTML_DIR: build/html

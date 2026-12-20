@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.3.0
+
+- Publish reports to GitLab Pages with the `pages` component.
+  It fetches the indexer at the selected revision and keeps history in the GitLab cache.
+- Rename the GitLab component `coverage-s3` to `s3` and its job to `publish-s3-<service>`.
+
 ## v0.2.0
 
 - Read line coverage directly from LCOV, XML and JSON reports with `report-file`.
