@@ -1,6 +1,10 @@
 name: Coverage History for GitHub Pages
 description: Build a coverage dashboard, upload a Pages artifact and optionally deploy it.
 inputs:
+  diff-script:
+    description: Trusted executable to compare two diff_input files and write HTML.
+    required: false
+    default: ''
   targets:
     description: JSON array of coverage targets with app, name and job_name.
     required: true
@@ -28,6 +32,7 @@ runs:
       shell: bash
       env:
         COVERAGE_LAYOUT: pages
+        COVERAGE_DIFF_SCRIPT: ${{ inputs.diff-script }}
         COVERAGE_TARGETS: ${{ inputs.targets }}
         CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         CI_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

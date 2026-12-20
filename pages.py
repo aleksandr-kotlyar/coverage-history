@@ -60,7 +60,22 @@ def update_with_current_run(target: dict, ci: dict, reports_dir: Path, manifests
             "report_dir": f"{unit}/{slug}/{pipeline_id}",
         }
     )
-    diff_reports.publish(target, rows[-1], rows, ci["default_branch"], dst)
+    # Input files belong to the CI cache, never to the public Pages tree.
+    inputs = reports_dir.parent / "inputs" / unit
+    current_file = diff_reports.input_file(target)
+    if current_file and history.PIPELINE_ID_RE.fullmatch(pipeline_id):
+        inputs.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(current_file, inputs / pipeline_id)
+        rows[-1]["has_diff_input"] = True
+
+    def restore(base, path):
+        cached = inputs / str(base["pipeline_id"])
+        if not cached.is_file() or cached.is_symlink():
+            return False
+        shutil.copyfile(cached, path)
+        return True
+
+    diff_reports.publish(target, rows[-1], rows, ci, dst, current_file, restore)
     save_manifest(manifest, rows)
 
 

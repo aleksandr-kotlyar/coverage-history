@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -157,7 +158,29 @@ def run(coverage_targets, ci):
         and r.get("project") == context["project"]
         and r.get("service") == context["service"]
     ]
-    diff_reports.publish(target, record, runs, ci["default_branch"], run_dir)
+    current_file = diff_reports.input_file(target)
+    if current_file:
+        state.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(current_file, state / "input")
+        record["has_diff_input"] = True
+
+    def restore(base, path):
+        # Never use a URL or object path supplied by a previous manifest.
+        base_key = base["run_key"]
+        if not re.fullmatch(r"[0-9]+-[a-zA-Z0-9]+", base_key):
+            return False
+        endpoint = os.environ.get("COVERAGE_S3_ENDPOINT")
+        bucket = os.environ.get("COVERAGE_BUCKET")
+        if not endpoint or not bucket:
+            return False
+        source = f"s3://{bucket}/{root}/inputs/{base_key}"
+        result = subprocess.run(
+            ["s5cmd", "--endpoint-url", endpoint, "cp", "--sp", source, str(path)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        return result.returncode == 0 and path.is_file()
+
+    diff_reports.publish(target, record, runs, ci, run_dir, current_file, restore)
     write_json(run_dir / "coverage-summary.json", record)
     (run_dir / "index.html").write_text(render.s3_run(target["name"], record), encoding="utf-8")
     write_json(public / "manifests" / "runs" / f"{run_key}.json", record)
@@ -239,5 +262,8 @@ def run(coverage_targets, ci):
     print(f"Coverage service page: {root}/index.html")
     state.mkdir(parents=True, exist_ok=True)
     paths_file = state / "publish.paths"
-    paths_file.write_text("".join(f"{public}/{local} {remote}\n" for local, remote in plan), encoding="utf-8")
+    uploads = [f"{public}/{local} {remote}\n" for local, remote in plan]
+    if current_file:
+        uploads.insert(0, f"{state}/input {root}/inputs/{run_key}\n")
+    paths_file.write_text("".join(uploads), encoding="utf-8")
     print(f"Coverage publish: upload plan is written to {paths_file}")

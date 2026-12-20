@@ -9,7 +9,7 @@ from pathlib import Path
 
 TARGET_REQUIRED_FIELDS = ("app", "name", "job_name")
 # Optional target fields: where the producer job left the HTML report and the summary file.
-TARGET_OPTIONAL_FIELDS = ("html_dir", "summary_file", "diff_dir")
+TARGET_OPTIONAL_FIELDS = ("html_dir", "summary_file", "diff_dir", "diff_input")
 
 
 def fail(message: str):
@@ -101,6 +101,9 @@ def read_ci_context() -> dict:
     project_url = os.environ.get("CI_PROJECT_URL", "")
     pipeline_id = os.environ.get("CI_PIPELINE_ID", "0")
     return {
+        "project": (os.environ.get("COVERAGE_PROJECT") or os.environ.get("GITHUB_REPOSITORY")
+                    or os.environ.get("CI_PROJECT_PATH") or os.environ.get("CI_PROJECT_NAME", "")),
+        "service": os.environ.get("COVERAGE_SERVICE", ""),
         "commit_url": os.environ.get("CI_COMMIT_URL") or f"{project_url}/-/commit/{commit}",
         "pipeline_url": os.environ.get("CI_PIPELINE_URL") or f"{project_url}/-/pipelines/{pipeline_id}",
         "branch": os.environ.get("COVERAGE_BRANCH") or os.environ.get("CI_COMMIT_REF_NAME", "unknown"),

@@ -5,6 +5,10 @@ branding:
   icon: bar-chart-2
   color: green
 inputs:
+  diff-script:
+    description: Trusted executable to compare two diff_input files and write HTML.
+    required: false
+    default: ''
   targets:
     description: JSON array containing a single coverage target.
     required: true
@@ -30,6 +34,7 @@ runs:
       shell: bash
       env:
         COVERAGE_LAYOUT: s3
+        COVERAGE_DIFF_SCRIPT: ${{ inputs.diff-script }}
         COVERAGE_TARGETS: ${{ inputs.targets }}
         COVERAGE_PROJECT: ${{ inputs.project }}
         COVERAGE_SERVICE: ${{ inputs.service }}
