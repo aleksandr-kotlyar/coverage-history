@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CoverageReport scope="Summary">
+  <Summary>
+    <Generatedon>20/12/2026 - 20:07:36</Generatedon>
+    <Parser>Cobertura</Parser>
+    <Assemblies>1</Assemblies>
+    <Classes>1</Classes>
+    <Files>1</Files>
+    <Coveredlines>4</Coveredlines>
+    <Uncoveredlines>1</Uncoveredlines>
+    <Coverablelines>5</Coverablelines>
+    <Totallines>5</Totallines>
+    <Linecoverage>80</Linecoverage>
+    <Coveredbranches>0</Coveredbranches>
+    <Totalbranches>0</Totalbranches>
+    <Coveredmethods>0</Coveredmethods>
+    <Fullcoveredmethods>0</Fullcoveredmethods>
+    <Totalmethods>0</Totalmethods>
+    <Methodcoverage></Methodcoverage>
+    <Fullmethodcoverage></Fullmethodcoverage>
+  </Summary>
+  <Coverage>
+    <Assembly name="python" classes="1" coverage="80" coveredlines="4" coverablelines="5" totallines="5" branchcoverage="" coveredbranches="0" totalbranches="0" coveredmethods="0" fullcoveredmethods="0" totalmethods="0" methodcoverage="" fullmethodcoverage="">
+      <Class name="shop.py" coverage="80" coveredlines="4" coverablelines="5" totallines="5" branchcoverage="" coveredbranches="0" totalbranches="0" coveredmethods="0" fullcoveredmethods="0" totalmethods="0" methodcoverage="" fullmethodcoverage="" />
+    </Assembly>
+  </Coverage>
+</CoverageReport>

@@ -33,27 +33,46 @@ On S3, **Latest report** opens the newest run’s HTML when available.
 
 ## Connect your coverage job
 
-Pass the report path under `with` in GitHub Actions or `inputs` in GitLab.
-Coverage History reads line coverage from the file contents, regardless of its name.
+Set `report-file` under `with` in GitHub Actions or `inputs` in GitLab.
+Use a path that exists **in the publishing job**. If tests run in another job,
+transfer the file and any HTML assets as artifacts. The publisher detects the
+format from the contents and reads the branch, default branch, commit and run ID from CI.
+
+| Report | Example `report-file` |
+| --- | --- |
+| LCOV | `build/coverage.info` or `build/lcov.info` |
+| Cobertura XML | `build/coverage.xml` |
+| JaCoCo XML | `build/jacoco.xml` |
+| coverage.py JSON | `build/coverage.json` |
+| gcovr JSON, full or summary | `build/gcovr.json` or `build/gcovr-summary.json` |
+| Istanbul JSON, full or summary | `build/coverage-final.json` or `build/coverage-summary.json` |
+| `llvm-cov export` JSON | `build/llvm.json` |
+| ReportGenerator XML or JSON | `build/Summary.xml` or `build/Summary.json` |
+| Legacy text summary (`lines 75%`) | `build/lines.txt` |
+
+All [sample reports](tests/reports) give you percentages and numeric deltas.
+For a full HTML report and [line-by-line comparisons](#optional-comparisons)
+from one file, use LCOV with Git and `genhtml` in the publishing job.
 
 ```yaml
 report-file: build/coverage.info
 ```
 
-With LCOV, Git and `genhtml`, **Coverage** opens a full HTML report from the
-first run. Later runs also get [comparisons](#optional-comparisons).
-To publish your own HTML instead, set `html-dir: build/html` alongside
-`report-file`. The directory must contain `index.html`.
+For XML, JSON or text, add `html-dir` to make **Coverage** clickable.
+Supply the directory containing `index.html`. This also overrides the generated
+full report for LCOV.
 
-Supported formats include LCOV, Cobertura and JaCoCo XML, coverage.py JSON,
-gcovr and Istanbul JSON (full or summary), `llvm-cov export` JSON and
-ReportGenerator's `Summary.xml` and `Summary.json`. For example,
-`report-file: build/coverage.xml` alone gives you percentages and numeric
-deltas. Automatic line-by-line comparisons require LCOV.
+```yaml
+report-file: build/jacoco.xml
+html-dir: build/html
+```
 
-`app` defaults to the repository name and determines the Pages URL. `name`
-sets the title and defaults to `app`. For CLI jobs use `COVERAGE_REPORT_FILE`, `COVERAGE_HTML_DIR`,
-`COVERAGE_APP` and `COVERAGE_NAME`.
+| Action or component input | CLI or standalone GitLab template | Default |
+| --- | --- | --- |
+| `report-file` | `COVERAGE_REPORT_FILE` | Required for percentages |
+| `html-dir` | `COVERAGE_HTML_DIR` | Generate HTML for LCOV when possible |
+| `app` | `COVERAGE_APP` | Repository name, used in the Pages URL |
+| `name` | `COVERAGE_NAME` | Same as `app` |
 
 For multiple apps on Pages, use `targets` (`COVERAGE_TARGETS`) instead of the
 inputs above. Give each app a unique directory.

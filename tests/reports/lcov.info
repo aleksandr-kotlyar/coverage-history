@@ -1,0 +1,16 @@
+TN:
+SF:example.js
+FN:1,value
+FNF:1
+FNH:1
+FNDA:1,value
+DA:2,1
+DA:3,0
+DA:5,1
+LF:3
+LH:2
+BRDA:2,0,0,1
+BRDA:2,0,1,0
+BRF:2
+BRH:1
+end_of_record
