@@ -1,7 +1,7 @@
 # Coverage History
 
 [![Latest release](https://img.shields.io/github/v/release/aleksandr-kotlyar/coverage-history?label=Release&color=2ea44f)](https://github.com/aleksandr-kotlyar/coverage-history/releases/latest)
-[![GitHub Marketplace](https://img.shields.io/badge/GitHub-Marketplace-24292f?logo=github&logoColor=white)](https://github.com/marketplace/actions/coverage-history-for-s3)
+[![GitHub Marketplace](https://img.shields.io/badge/GitHub-Marketplace-24292f?logo=github&logoColor=white)](https://github.com/marketplace/actions/coverage-history)
 [![GitLab CI/CD Catalog](https://img.shields.io/badge/GitLab-CI%2FCD%20Catalog-fc6d26?logo=gitlab&logoColor=white)](https://gitlab.com/explore/catalog/aleksandr-kotlyar/coverage-history)
 
 See how line coverage changed since the last run on your branch and
@@ -81,8 +81,8 @@ default branch. For branch comparisons, also publish the trusted branches
 you want to track. Keep secrets away from untrusted code and restrict
 access to reports that contain source code.
 
-The examples use [v0.3.0 on GitHub][gh-release] and
-[v0.3.0 on GitLab][gl-release].
+The examples use [v0.4.0 on GitHub][gh-release] and
+[v0.4.0 on GitLab][gl-release].
 
 ## GitHub Action
 
@@ -124,7 +124,7 @@ publish-pages:
         path: build
     - run: sudo apt-get update -qq && sudo apt-get install -y lcov
     - id: coverage
-      uses: aleksandr-kotlyar/coverage-history@v0.3.0
+      uses: aleksandr-kotlyar/coverage-history@v0.4.0
       with:
         destination: pages
         report-file: build/coverage.info
@@ -165,7 +165,7 @@ publish-s3:
     - run: |
         go install github.com/peak/s5cmd/v2@v2.3.0
         echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-    - uses: aleksandr-kotlyar/coverage-history@v0.3.0
+    - uses: aleksandr-kotlyar/coverage-history@v0.4.0
       with:
         destination: s3
         report-file: build/coverage.info
@@ -201,7 +201,7 @@ It publishes the site to GitLab Pages and caches the history. Omit the
 stages: [test, coverage-history]
 
 include:
-  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/pages@v0.3.0
+  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/pages@v0.4.0
     inputs:
       stage: coverage-history
       indexer-project: "90411707"
@@ -236,7 +236,7 @@ write under the service prefix. Disable CI debug tracing for this job.
 stages: [test, coverage-history]
 
 include:
-  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/s3@v0.3.0
+  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/s3@v0.4.0
     inputs:
       stage: coverage-history
       indexer-project: "90411707"
@@ -272,8 +272,8 @@ contact [Aleksandr Kotlyar](https://github.com/aleksandr-kotlyar).
 [inputs]: docs/reference.md#report-inputs
 [apps]: docs/reference.md#multiple-apps
 [diffs]: docs/reference.md#comparisons
-[gh-release]: https://github.com/aleksandr-kotlyar/coverage-history/releases/tag/v0.3.0
-[gl-release]: https://gitlab.com/aleksandr-kotlyar/coverage-history/-/releases/v0.3.0
+[gh-release]: https://github.com/aleksandr-kotlyar/coverage-history/releases/tag/v0.4.0
+[gl-release]: https://gitlab.com/aleksandr-kotlyar/coverage-history/-/releases/v0.4.0
 [pages-source]: https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages
 [gh-cache]: https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache
 [gh-workflow]: https://github.com/aleksandr-kotlyar/coverage-history/blob/demo/pages/.github/workflows/pages-demo.yml
