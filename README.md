@@ -81,9 +81,8 @@ default branch. For branch comparisons, also publish the trusted branches
 you want to track. Keep secrets away from untrusted code and restrict
 access to reports that contain source code.
 
-The examples pin the same [revision][revision] on GitHub and GitLab.
-The unified Action and the `pages` and `s3` component names are newer than
-[v0.2.0][old-release].
+The examples use [v0.3.0 on GitHub][gh-release] and
+[v0.3.0 on GitLab][gl-release].
 
 ## GitHub Action
 
@@ -125,7 +124,7 @@ publish-pages:
         path: build
     - run: sudo apt-get update -qq && sudo apt-get install -y lcov
     - id: coverage
-      uses: aleksandr-kotlyar/coverage-history@a3c17cb936d72a053f3683bc7d49b5c271eda73d
+      uses: aleksandr-kotlyar/coverage-history@v0.3.0
       with:
         destination: pages
         report-file: build/coverage.info
@@ -166,7 +165,7 @@ publish-s3:
     - run: |
         go install github.com/peak/s5cmd/v2@v2.3.0
         echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-    - uses: aleksandr-kotlyar/coverage-history@a3c17cb936d72a053f3683bc7d49b5c271eda73d
+    - uses: aleksandr-kotlyar/coverage-history@v0.3.0
       with:
         destination: s3
         report-file: build/coverage.info
@@ -202,7 +201,7 @@ It publishes the site to GitLab Pages and caches the history. Omit the
 stages: [test, coverage-history]
 
 include:
-  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/pages@a3c17cb936d72a053f3683bc7d49b5c271eda73d
+  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/pages@v0.3.0
     inputs:
       stage: coverage-history
       indexer-project: "90411707"
@@ -237,7 +236,7 @@ write under the service prefix. Disable CI debug tracing for this job.
 stages: [test, coverage-history]
 
 include:
-  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/s3@a3c17cb936d72a053f3683bc7d49b5c271eda73d
+  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/s3@v0.3.0
     inputs:
       stage: coverage-history
       indexer-project: "90411707"
@@ -273,8 +272,8 @@ contact [Aleksandr Kotlyar](https://github.com/aleksandr-kotlyar).
 [inputs]: docs/reference.md#report-inputs
 [apps]: docs/reference.md#multiple-apps
 [diffs]: docs/reference.md#comparisons
-[revision]: https://github.com/aleksandr-kotlyar/coverage-history/commit/a3c17cb936d72a053f3683bc7d49b5c271eda73d
-[old-release]: https://github.com/aleksandr-kotlyar/coverage-history/releases/tag/v0.2.0
+[gh-release]: https://github.com/aleksandr-kotlyar/coverage-history/releases/tag/v0.3.0
+[gl-release]: https://gitlab.com/aleksandr-kotlyar/coverage-history/-/releases/v0.3.0
 [pages-source]: https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages
 [gh-cache]: https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache
 [gh-workflow]: https://github.com/aleksandr-kotlyar/coverage-history/blob/demo/pages/.github/workflows/pages-demo.yml
