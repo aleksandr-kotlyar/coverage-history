@@ -154,11 +154,11 @@ publish-pages:
     name: github-pages
     url: ${{ steps.coverage.outputs.page-url }}
   steps:
-    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+    - uses: actions/checkout@v7
       with:
         fetch-depth: 0
         persist-credentials: false
-    - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+    - uses: actions/download-artifact@v8
       with:
         name: unit
         path: build
