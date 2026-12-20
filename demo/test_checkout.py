@@ -16,6 +16,17 @@ class ShippingTest(unittest.TestCase):
     def test_weekend_delivery(self):
         self.assertEqual(shipping(50, express=True, weekend=True), 18)
 
+    def test_weekend_pickup(self):
+        with self.assertRaisesRegex(ValueError, "Pickup is unavailable"):
+            shipping(20, pickup=True, weekend=True)
+
+    def test_weekend_requires_express(self):
+        with self.assertRaisesRegex(ValueError, "requires express"):
+            shipping(50, weekend=True)
+
+    def test_free_weekday_express(self):
+        self.assertEqual(shipping(100, express=True), 0)
+
     def test_pickup_is_free(self):
         self.assertEqual(shipping(20, pickup=True), 0)
 

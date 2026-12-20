@@ -1,5 +1,7 @@
 def express_rate(subtotal, weekend):
     if weekend:
+        if subtotal >= 100:
+            return 6
         return 18
     if subtotal >= 100:
         return 0
