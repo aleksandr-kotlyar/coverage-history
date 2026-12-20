@@ -31,7 +31,10 @@ jobs:
       - id: coverage
         uses: ./actions/pages
         with:
+          app: checkout
+          name: Checkout
+          report-file: build/current.info
+          html-dir: build/html
           diff-script: ./demo/compare.sh
-          targets: '[{"app":"checkout","name":"Checkout","job_name":"unit","diff_input":"build/current.info"}]'
           cache-key: checkout-pages-demo
           deploy: 'true'

@@ -20,8 +20,11 @@ checkout-demo:
   variables:
     GIT_DEPTH: "0"
     COVERAGE_REQUIRE_REPORT: "true"
+    COVERAGE_APP: checkout
+    COVERAGE_NAME: Checkout
+    COVERAGE_REPORT_FILE: build/current.info
+    COVERAGE_HTML_DIR: build/html
     COVERAGE_DIFF_SCRIPT: ./demo/compare.sh
-    COVERAGE_TARGETS: '[{"app":"checkout","name":"Checkout","job_name":"unit","diff_input":"build/current.info"}]'
   cache:
     key: checkout-pages-demo
     paths: [.pages-cache/]
