@@ -1,0 +1,259 @@
+# Coverage History reference
+
+[Quick start](../README.md) · [Local demo](#try-it-locally) ·
+[Storage](#storage-and-retention) · [Tests](#docker-and-tests)
+
+## Report inputs
+
+Use the first column in GitHub Actions and GitLab components.
+Use the second for the Python CLI or the standalone GitLab template.
+
+| Input | Environment variable | Purpose |
+| --- | --- | --- |
+| `report-file` | `COVERAGE_REPORT_FILE` | Line coverage and deltas |
+| `html-dir` | `COVERAGE_HTML_DIR` | Your HTML directory with `index.html` |
+| `app` | `COVERAGE_APP` | Pages path, defaults to the repository name |
+| `name` | `COVERAGE_NAME` | Dashboard title, defaults to `app` |
+| `targets` | `COVERAGE_TARGETS` | JSON array of reports |
+| `diff-script` | `COVERAGE_DIFF_SCRIPT` | Custom comparison executable |
+
+See [supported reports](../README.md#choose-a-report). GitHub Actions
+and GitLab components supply the CI metadata. On pull requests GitHub
+uses the source branch and head SHA. For a trusted pull request, check out
+the measured commit if you want to show source lines. On merge requests
+GitLab uses the source branch name and the pipeline commit.
+
+For Pages, use a distinct `cache-key` for each dashboard. Keep it stable
+across runs. The cache includes reports, manifests and comparison inputs.
+
+## Multiple apps
+
+For multiple apps on Pages, pass this JSON array as the string `targets`
+(`COVERAGE_TARGETS`). Omit the single-report inputs. Use underscores
+inside the JSON and give each app a unique directory.
+
+```json
+[
+  {
+    "app": "backend",
+    "report_file": "backend/coverage.xml",
+    "html_dir": "backend/htmlcov"
+  },
+  { "app": "frontend", "report_file": "frontend/lcov.info" }
+]
+```
+
+S3 accepts one report per job. Use a separate `service` for each history.
+The Action and S3 component default to `unit`.
+
+## Comparisons
+
+**Diff** links to the comparison with the previous pipeline on the branch.
+**Vs master** compares against the latest published pipeline on the default
+branch. The column uses your default branch name.
+Without matching HTML the delta stays visible as text.
+
+For LCOV, put Git and `genhtml` (tested with LCOV 2.6) on the publisher's
+`PATH`. Check out the measured commit with its history. Use tracked source
+paths relative to the repository root in the LCOV file.
+
+Coverage History runs `git diff` and `genhtml` for each available baseline.
+The first run stores a baseline. Missing commits, tools or baselines leave the
+corresponding delta as text. Without HTML the percentage stays visible as text too.
+
+In GitHub Actions use `actions/checkout` with `fetch-depth: 0` before publishing.
+Both GitLab components fetch full history. For a standalone GitLab template job
+set `GIT_STRATEGY: fetch` and `GIT_DEPTH: "0"`.
+
+To use another tool, set `diff-script` (`COVERAGE_DIFF_SCRIPT` in CLI jobs) to
+a trusted executable. It receives `COVERAGE_CURRENT_FILE` and `COVERAGE_BASE_FILE`
+and writes `index.html` and its assets under `COVERAGE_DIFF_DIR`.
+The script also gets `COVERAGE_PROJECT`, `COVERAGE_SERVICE`, `COVERAGE_APP`,
+`COVERAGE_BRANCH`, `COVERAGE_DEFAULT_BRANCH`, `COVERAGE_BASE_BRANCH`,
+`COVERAGE_PIPELINE_ID` and `COVERAGE_BASE_PIPELINE_ID`.
+
+Automatic LCOV comparisons and custom scripts save raw inputs in the Pages
+cache or under `<prefix>/<project>/<service>/inputs/<run-key>` in S3.
+Restrict access to reports that contain private source code.
+
+For prebuilt comparisons, set `"diff_dir": "build/comparisons"` in a target.
+Put the comparison against pipeline 105 in `build/comparisons/105/index.html`.
+Prebuilt comparisons take precedence over a script or automatic diff.
+
+## Standalone GitLab template
+
+Use the [template](../ci/s3-publish.gitlab-ci.yml) if you need to extend
+a GitLab job directly. Set up the [S3 credentials and image](../README.md#s3)
+and allow the consuming project's [job token](https://docs.gitlab.com/ci/jobs/ci_job_token/)
+to read the indexer. Keep the two Git refs in sync.
+
+```yaml
+include:
+  - project: aleksandr-kotlyar/coverage-history
+    file: /ci/s3-publish.gitlab-ci.yml
+    ref: "a3c17cb936d72a053f3683bc7d49b5c271eda73d"
+
+coverage_s3:
+  extends: .coverage_publish_s3
+  stage: deploy
+  image: $COVERAGE_PUBLISH_IMAGE
+  needs: [{ job: unit, artifacts: true }]
+  variables:
+    GIT_STRATEGY: fetch
+    GIT_DEPTH: "0"
+    COVERAGE_INDEXER_PROJECT: "90411707"
+    COVERAGE_INDEXER_REF: "a3c17cb936d72a053f3683bc7d49b5c271eda73d"
+    COVERAGE_SERVICE: unit
+    COVERAGE_REPORT_FILE: build/coverage.info
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+```
+
+The template serializes uploads per service within a project and defaults to
+`allow_failure: true`. Override it if a failed publication should fail the pipeline.
+This job runs on the default branch. For trusted merge requests, the publisher picks
+up the source branch name automatically once you enable the job in `rules`.
+Keep credentials restricted to trusted jobs and leave CI debug tracing off.
+
+Serve `coverage/<CI_PROJECT_NAME>/unit/index.html` through your storage's HTTP endpoint
+or a static web server. The publisher leaves bucket access settings unchanged.
+
+## Storage and retention
+
+For GitHub the default project path is `<owner>/<repository>`. Set
+`project` to override it. The GitLab publisher uses `CI_PROJECT_NAME`
+unless `COVERAGE_PROJECT` is set. Use unique names for projects that
+share a bucket. The default prefix is `coverage`.
+
+The following paths are relative to `<prefix>/<project>/<service>/`.
+
+```text
+index.html                                      service dashboard
+branches/<branch-key>/index.html                branch history
+branches/<branch-key>/latest/index.html         redirect to the latest report
+branches/<branch-key>/runs/<run-key>/index.html run summary
+branches/<branch-key>/runs/<run-key>/coverage-summary.json
+branches/<branch-key>/runs/<run-key>/html/      full HTML report
+manifests/index.json                            service metadata
+manifests/branches/<branch-key>.json            branch metadata
+manifests/runs/<run-key>.json                   source of history
+inputs/<run-key>                                raw report for comparisons
+```
+
+A branch key combines a slug with eight hex digits of the SHA-1 of the
+branch name. This distinguishes `feature/foo` from `feature-foo`. A run key
+combines `CI_PIPELINE_ID` and `CI_COMMIT_SHORT_SHA` with a hyphen. A retry
+replaces that run. A late run leaves `latest/` alone if the downloaded
+metadata includes a newer pipeline.
+
+The dashboard uses `CI_PIPELINE_URL` to link pipeline IDs. Readers can
+see the project URL. Manifests keep relative paths and IDs only.
+
+The [publisher](../scripts/publish_s3.sh) downloads run metadata into a
+fresh directory, uploads reports before updating links and never deletes
+objects. Set retention rules for reports and manifests together. Expiring
+just the HTML breaks links. Expiring just the metadata hides history.
+
+The publisher stops on listing errors unless `s5cmd` reports
+`no object found`. HTTPS is the default. The s3cfg file supports
+`use_https` and `bucket_location`. Set `COVERAGE_S3_REGION` to override
+the signing region.
+
+For local S3 builds the indexer reads `COVERAGE_STATE_DIR/manifests/runs/`,
+writes `publish.paths` in the same state directory and builds files in
+`COVERAGE_PUBLIC_DIR`. The defaults are `.coverage-state` and `public`.
+
+## How it works
+
+```mermaid
+flowchart TD
+    Inputs["CI metadata and reports"] --> Index["indexer.py"]
+    Index -->|pages| PagesLayout["pages.py"]
+    Index -->|s3| S3Layout["s3.py"]
+    Cache["Cached reports and manifests"] --> PagesLayout
+    Runs["Run metadata from S3"] --> S3Layout
+    PagesLayout --> History["history.py"]
+    S3Layout --> History
+    History --> Render["render.py"]
+    Assets["CSS and JavaScript"] --> Render
+    Render -->|pages| Pages["GitHub Pages or GitLab Pages"]
+    Render -->|s3| Plan["Local files and upload plan"]
+    Plan --> Publish["publish_s3.sh"] --> Bucket["S3 bucket"]
+```
+
+[inputs.py](../inputs.py) reads CI metadata and report paths. The indexer
+selects [pages.py](../pages.py) or [s3.py](../s3.py) from `COVERAGE_LAYOUT`.
+Both use [line_coverage.py](../line_coverage.py) for totals,
+[history.py](../history.py) for deltas, [diff_reports.py](../diff_reports.py)
+for reports and comparisons, and [render.py](../render.py) for the dashboard.
+
+For custom CI jobs, pass `CI_COMMIT_REF_NAME`, `CI_COMMIT_SHA`,
+`CI_PIPELINE_ID` and `CI_PROJECT_URL` for Pages links. `COVERAGE_BRANCH`
+overrides the ref name. The short SHA defaults to the first eight characters
+of the SHA, `CI_PIPELINE_CREATED_AT` to the current UTC time and
+`CI_DEFAULT_BRANCH` to `master`. S3 requires a numeric pipeline ID and a
+short or full commit SHA.
+
+## Try it locally
+
+From the repository root, run this Bash example with Python 3. It builds
+the S3 dashboard in a temporary directory without credentials or a bucket.
+
+```bash
+(
+  set -eu
+  indexer="$PWD/indexer.py"
+  cd "$(mktemp -d)"
+  export COVERAGE_LAYOUT=s3 COVERAGE_PROJECT=shop COVERAGE_SERVICE=unit
+  export COVERAGE_PUBLIC_DIR=public COVERAGE_STATE_DIR=.coverage-state COVERAGE_S3_PREFIX=coverage
+  export COVERAGE_NAME=Checkout COVERAGE_REPORT_FILE=build/coverage.xml COVERAGE_HTML_DIR=build/coverage_html_unit
+  export CI_DEFAULT_BRANCH=main
+  mkdir -p build/coverage_html_unit .coverage-state/manifests
+
+  run() {
+    echo "<h1>$2 · $3% line coverage</h1>" > build/coverage_html_unit/index.html
+    echo "<coverage lines-valid='100' lines-covered='$3'/>" > build/coverage.xml
+    CI_PIPELINE_ID="$1" COVERAGE_BRANCH="$2" CI_COMMIT_SHORT_SHA="$4" \
+      python3 "$indexer"
+    # Simulate the metadata download before the next CI job.
+    cp -R public/manifests/runs .coverage-state/manifests/
+  }
+
+  run 101 main            78 a4f812c0
+  run 102 feature/express 76 d745f915
+  run 103 main            80 b8c1f946
+  run 104 fix/tax         79 c890f42a
+  run 105 feature/express 84 1cd53cde
+  echo "$PWD/public/index.html"
+)
+```
+
+Open the file printed on the last line. Select **feature/express** to see pipelines
+**#105** and **#102**. The highest numeric pipeline ID comes first, even if an older
+pipeline finishes later. Pipeline IDs appear as text in this local demo.
+
+## Docker and tests
+
+The [Docker image](../Dockerfile) includes both layouts. It omits Git
+and `genhtml`. Build it from the repository root
+or use the [GitLab image build job](../.gitlab-ci-cov.yaml).
+Run it from the directory containing the artifacts. The default Pages
+layout writes `public/` and `.pages-cache/` in that directory.
+
+```bash
+docker build -t coverage-history .
+docker run --rm -v "$PWD:/work" \
+  -e COVERAGE_APP=shop -e COVERAGE_REPORT_FILE=build/coverage.info \
+  -e COVERAGE_HTML_DIR=build/html \
+  -e CI_COMMIT_REF_NAME -e CI_COMMIT_SHA -e CI_PIPELINE_ID -e CI_PROJECT_URL \
+  -e CI_DEFAULT_BRANCH -e CI_PIPELINE_CREATED_AT coverage-history
+```
+
+Run the [test suite](../tests/) with Python 3 and Git. The
+[integration tests](../tests/check_publish_with_s5cmd.py) use a real
+`s5cmd` on `PATH` and a local test server. Neither suite needs a bucket.
+
+```bash
+python3 -m unittest discover -s tests
+python3 tests/check_publish_with_s5cmd.py
+```
