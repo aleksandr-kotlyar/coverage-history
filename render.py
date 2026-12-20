@@ -40,12 +40,26 @@ def fmt_default_run(row):
     return f"{fmt_cov(row.get('coverage'))} (#{pipeline_id})" if pipeline_id else "N/A"
 
 
+def coverage_cell(report_dir, row):
+    value = fmt_cov(row.get("coverage"))
+    if not row.get("has_report", True):
+        return text_cell(value)
+    return link_cell(f"{html.escape(report_dir)}/index.html", value, css_class="coverage")
+
+
 def diff_cell(row, report_dir, value, default=None, *, highlight=False):
     base = history.commit_sha(default) if default is not None else row.get("prev_commit")
+    pipeline = str(default.get("pipeline_id", "")) if default is not None else row.get("prev_pipeline")
     text = fmt_diff(value)
-    if value is not None and base and base in row.get("diff_bases", []):
-        href = html.escape(f"{report_dir}/diff-cover-{base}.html")
-        text = f'<a class="coverage" href="{href}" title="Coverage of changed lines">{text}</a>'
+    path = None
+    if pipeline and pipeline in row.get("diff_pipelines", []):
+        path = f"diff/{pipeline}/index.html"
+    elif base and base in row.get("diff_bases", []):
+        # Older runs already published a standalone diff-cover page.
+        path = f"diff-cover-{base}.html"
+    if path and value is not None:
+        href = html.escape(f"{report_dir}/{path}")
+        text = f'<a class="coverage" href="{href}" title="Compare coverage">{text}</a>'
     attr = ' class="below-default"' if highlight and value is not None and value < 0 else ""
     return f"<td{attr}>{text}</td>"
 
@@ -62,8 +76,7 @@ def pages_summary(unit_name: str, nav_targets, rows, default_branch: str):
             f"<td>{r.get('created_at', 'N/A')}</td>"
             f"<td><a href='{r['commit_url']}'>{r['short']}</a></td>"
             f"<td><a href='{r['pipeline_url']}'>#{r['pipeline_id']}</a></td>"
-            f"<td><a href='{report_dir}/index.html'>Report</a></td>"
-            f"<td>{fmt_cov(r['coverage'])}</td>"
+            f"{coverage_cell(report_dir, r)}"
             f"<td>{fmt_cov(r['prev'])}</td>"
             f"{diff_cell(r, report_dir, r['diff'])}"
             f"<td>{default_cell}</td>"
@@ -82,9 +95,9 @@ def pages_summary(unit_name: str, nav_targets, rows, default_branch: str):
 {REPORT_PAGE_CSS}
 </style></head><body><div class=\"card\"><h1>{unit_name} Coverage</h1>
 <div class=\"nav\">{''.join(nav_links)}</div>
-<p class=\"muted\">Branches with available coverage reports. Click branch to open the collected report.</p>
-<table id="summary-table"><thead><tr><th class="sortable" data-sort-type="string">Branch</th><th class="sortable" data-sort-type="date">Run Date</th><th>Commit</th><th>Pipeline</th><th>Report</th><th>Coverage</th><th>Prev</th><th>Diff</th><th>{default_branch}</th><th>Vs {default_branch}</th></tr></thead><tbody>
-{''.join(lines) if lines else f'<tr><td colspan="10">No {unit_name} reports found.</td></tr>'}
+<p class=\"muted\">Select a branch for its history or a coverage percentage for the full report.</p>
+<table id="summary-table"><thead><tr><th class="sortable" data-sort-type="string">Branch</th><th class="sortable" data-sort-type="date">Run Date</th><th>Commit</th><th>Pipeline</th><th>Coverage</th><th>Prev</th><th>Diff</th><th>{default_branch}</th><th>Vs {default_branch}</th></tr></thead><tbody>
+{''.join(lines) if lines else f'<tr><td colspan="9">No {unit_name} reports found.</td></tr>'}
 </tbody></table></div>
 <script>
 {table_sort_script("summary-table")}
@@ -101,8 +114,7 @@ def pages_branch(unit_name: str, branch: str, rows):
             f"<td>{r.get('created_at', 'N/A')}</td>"
             f"<td><a href='{r['commit_url']}'>{r['short']}</a></td>"
             f"<td><a href='{r['pipeline_url']}'>#{r['pipeline_id']}</a></td>"
-            f"<td><a href='{report_dir}/index.html'>Report</a></td>"
-            f"<td>{fmt_cov(r['coverage'])}</td>"
+            f"{coverage_cell(report_dir, r)}"
             f"<td>{fmt_cov(r['prev'])}</td>"
             f"{diff_cell(r, report_dir, r['diff'])}"
             "</tr>"
@@ -114,8 +126,8 @@ def pages_branch(unit_name: str, branch: str, rows):
 {PAGES_HISTORY_CSS}
 </style></head><body><div class=\"card\"><h1>{unit_name} Branch History: {branch}</h1>
 <div class=\"nav\"><a class=\"btn\" href=\"../../\">Back to Summary</a></div>
-<table id="history-table"><thead><tr><th class="sortable" data-sort-type="date">Run Date</th><th>Commit</th><th>Pipeline</th><th>Report</th><th>Coverage</th><th>Prev</th><th>Diff</th></tr></thead><tbody>
-{''.join(lines) if lines else '<tr><td colspan="7">No branch history found.</td></tr>'}
+<table id="history-table"><thead><tr><th class="sortable" data-sort-type="date">Run Date</th><th>Commit</th><th>Pipeline</th><th>Coverage</th><th>Prev</th><th>Diff</th></tr></thead><tbody>
+{''.join(lines) if lines else '<tr><td colspan="6">No branch history found.</td></tr>'}
 </tbody></table></div>
 <script>
 {table_sort_script("history-table")}
@@ -190,7 +202,7 @@ def s3_run_cells(row, run_dir: str, pipeline_base: str) -> str:
         text_cell(fmt_run_date(row.get("created_at")))
         + text_cell(row["commit_short_sha"])
         + pipeline
-        + link_cell(f"{run_dir}/html/index.html", fmt_cov(row.get("coverage")), css_class="coverage")
+        + coverage_cell(f"{run_dir}/html", row)
         + text_cell(fmt_cov(row.get("prev")))
         + diff_cell(row, run_dir, row.get("diff"))
     )
@@ -230,6 +242,9 @@ def s3_summary(name: str, rows, default_branch: str, pipeline_base: str) -> str:
 
 
 def s3_branch(name: str, branch: str, rows, pipeline_base: str) -> str:
+    nav = [("Back to Summary", "../../index.html")]
+    if rows and rows[0].get("report_path"):
+        nav.append(("Latest report", "latest/index.html"))
     lines = ["<tr>" + s3_run_cells(r, f"runs/{r['run_key']}", pipeline_base) + "</tr>" for r in rows]
     header = (
         '<th class="sortable" data-sort-type="string">Run Date (UTC)</th>'
@@ -238,7 +253,7 @@ def s3_branch(name: str, branch: str, rows, pipeline_base: str) -> str:
     body = "".join(lines) if lines else '<tr><td colspan="6">No runs found.</td></tr>'
     return render_table_page(
         f"{name} Branch History: {branch}",
-        [("Back to Summary", "../../index.html"), ("Latest report", "latest/index.html")],
+        nav,
         "Select a coverage percentage for the HTML report.",
         "history-table",
         header,
@@ -248,6 +263,7 @@ def s3_branch(name: str, branch: str, rows, pipeline_base: str) -> str:
 
 def s3_run(name: str, record: dict) -> str:
     title = f"{name} Run {record['run_key']}"
+    report = '<a class="btn" href="html/index.html">Open coverage report</a>' if record["report_path"] else ""
     fields = (
         ("Branch", html.escape(f"{record['branch']} ({record['branch_key']})")),
         ("Pipeline", html.escape(f"#{record['pipeline_id']}")),
@@ -262,7 +278,7 @@ def s3_run(name: str, record: dict) -> str:
 <style>
 {REPORT_PAGE_CSS}
 </style></head><body><div class="card"><h1>{html.escape(title)}</h1>
-<div class="nav"><a class="btn" href="html/index.html">Open coverage report</a><a class="btn" href="../../index.html">Branch history</a><a class="btn" href="../../../../index.html">{html.escape(name)} coverage</a></div>
+<div class="nav">{report}<a class="btn" href="../../index.html">Branch history</a><a class="btn" href="../../../../index.html">{html.escape(name)} coverage</a></div>
 <table><tbody>
 {rows}
 </tbody></table></div>
@@ -271,11 +287,13 @@ def s3_run(name: str, record: dict) -> str:
 
 def s3_latest(name: str, record: dict) -> str:
     # Storage keeps one copy of the report per run, so the stable latest link is a redirect page.
-    report_href = f"../runs/{record['run_key']}/html/index.html"
+    # A summary-only run must not leave the previous report at the stable URL.
+    report_href = f"../runs/{record['run_key']}/html/index.html" if record["report_path"] else "../index.html"
+    label = "Open coverage report" if record["report_path"] else "Branch history"
     title = f"{name} latest coverage: {record['branch']}"
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0; url={report_href}">
 <title>{html.escape(title)}</title></head><body>
 <p>Latest coverage report of branch <code>{html.escape(record['branch'])}</code>: run {html.escape(record['run_key'])}, pipeline #{html.escape(record['pipeline_id'])}, lines {fmt_cov(record["coverage"])}.</p>
-<p><a href="{report_href}">Open coverage report</a>.</p>
+<p><a href="{report_href}">{label}</a>.</p>
 </body></html>"""

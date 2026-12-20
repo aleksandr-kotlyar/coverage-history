@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.0
+
+- Read line coverage directly from LCOV, XML and JSON reports with `report-file`.
+- Link each percentage to the run's HTML report when `html-dir` is set.
+- Generate LCOV comparisons with `genhtml` for the previous pipeline and the default branch.
+  Custom scripts and prebuilt HTML comparisons are also supported.
+- Publish one report per S3 service or multiple apps on a single Pages site.
+
 ## v0.1.1
 
 Only `coverage-s3` appears in the GitLab CI/CD Catalog for this version.

@@ -3,12 +3,14 @@
 import json
 import os
 import shutil
+import sys
 from pathlib import Path
 
 import diff_reports
 import history
 import render
-from inputs import fail, parse_lines_percent, slugify, target_html_dir, target_summary_file
+from inputs import fail, slugify, target_html_dir, target_summary_file
+from line_coverage import parse_lines_percent
 
 
 def load_manifest(path: Path):
@@ -29,18 +31,23 @@ def update_with_current_run(target: dict, ci: dict, reports_dir: Path, manifests
     branch = ci["branch"]
     pipeline_id = ci["pipeline_id"]
     src = target_html_dir(target)
-    if not (src / "index.html").exists():
+    summary = target_summary_file(target)
+    cov = parse_lines_percent(summary) if summary else None
+    if cov is None and summary and (summary.is_file() or target.get("summary_file") or target.get("report_file")):
+        print(f"WARNING: cannot read the total line coverage from {summary}", file=sys.stderr)
+    has_html = src and (src / "index.html").is_file()
+    if not has_html and cov is None:
         if os.environ.get("COVERAGE_REQUIRE_REPORT") == "true":
-            fail(f"HTML coverage report not found: {src / 'index.html'}")
+            fail(f"HTML coverage report not found: {src / 'index.html'}" if src else "no readable coverage report")
         return
 
     slug = slugify(branch)
     dst = reports_dir / unit / slug / pipeline_id
     shutil.rmtree(dst, ignore_errors=True)
     dst.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(src, dst, dirs_exist_ok=True)
+    if has_html:
+        shutil.copytree(src, dst, dirs_exist_ok=True)
 
-    cov = parse_lines_percent(target_summary_file(target))
     manifest = manifests_dir / f"{unit}.json"
     rows = load_manifest(manifest)
     rows = [r for r in rows if not (r.get("branch") == branch and r.get("pipeline_id") == pipeline_id)]
@@ -58,7 +65,22 @@ def update_with_current_run(target: dict, ci: dict, reports_dir: Path, manifests
             "report_dir": f"{unit}/{slug}/{pipeline_id}",
         }
     )
-    diff_reports.generate(target, rows[-1], rows, ci["default_branch"], dst)
+    # Input files belong to the CI cache, never to the public Pages tree.
+    inputs = reports_dir.parent / "inputs" / unit
+    current_file = diff_reports.input_file(target)
+    if current_file and history.PIPELINE_ID_RE.fullmatch(pipeline_id):
+        inputs.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(current_file, inputs / pipeline_id)
+        rows[-1]["has_diff_input"] = True
+
+    def restore(base, path):
+        cached = inputs / str(base["pipeline_id"])
+        if not cached.is_file() or cached.is_symlink():
+            return False
+        shutil.copyfile(cached, path)
+        return True
+
+    diff_reports.publish(target, rows[-1], rows, ci, dst, current_file, restore)
     save_manifest(manifest, rows)
 
 
@@ -77,12 +99,17 @@ def build_models(unit: str, reports_dir: Path, manifests_dir: Path, public_dir: 
             continue
 
         src_dir = reports_dir / report_dir
-        if not (src_dir / "index.html").exists():
-            continue
+        r.pop("has_report", None)
+        if not (src_dir / "index.html").is_file():
+            if r.get("coverage") is None:
+                continue
+            r["has_report"] = False
+        for key, pattern in (("diff_pipelines", "diff/{}/index.html"), ("diff_bases", "diff-cover-{}.html")):
+            if key in r:
+                r[key] = [base for base in r[key] if (src_dir / pattern.format(base)).is_file()]
 
-        dst_dir = public_dir / report_dir
-        dst_dir.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(src_dir, dst_dir, dirs_exist_ok=True)
+        if src_dir.is_dir():
+            shutil.copytree(src_dir, public_dir / report_dir, dirs_exist_ok=True)
         valid.append(r)
 
     save_manifest(manifest, valid)

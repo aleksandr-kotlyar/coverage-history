@@ -1,16 +1,33 @@
 spec:
   component: [sha]
   inputs:
+    report-file:
+      description: LCOV, XML or JSON report. LCOV comparisons run automatically with git and genhtml.
+      default: ''
+    html-dir:
+      description: Directory containing index.html and its assets.
+      default: ''
+    app:
+      description: App ID for comparisons. Defaults to the repository name.
+      default: ''
+    name:
+      description: Dashboard title. Defaults to app.
+      default: ''
+    diff-script:
+      description: Trusted executable to generate HTML comparisons instead of automatic genhtml.
+      default: ''
     indexer-project:
       description: Numeric project ID or URL-encoded path of the project hosting this component.
     image:
-      description: Job image containing sh, curl, python3 and s5cmd.
+      description: Job image with sh, curl, python3 and s5cmd. Add git and genhtml for LCOV comparisons.
     coverage-job:
-      description: Job producing the HTML report and line coverage summary.
+      description: Job producing coverage data and optional HTML.
     service:
       description: Service directory and unique job suffix.
+      default: unit
     targets:
       description: JSON array containing one coverage target.
+      default: ''
     stage:
       description: Pipeline stage for publication.
       default: deploy
@@ -36,8 +53,15 @@ include:
   rules: $[[ inputs.rules ]]
   allow_failure: false
   variables:
+    GIT_STRATEGY: fetch
+    GIT_DEPTH: "0"
     COVERAGE_INDEXER_PROJECT: $[[ inputs.indexer-project ]]
     COVERAGE_INDEXER_REF: $[[ component.sha ]]
     COVERAGE_SERVICE: $[[ inputs.service ]]
     COVERAGE_S3_PREFIX: $[[ inputs.prefix ]]
+    COVERAGE_REPORT_FILE: $[[ inputs.report-file ]]
+    COVERAGE_HTML_DIR: $[[ inputs.html-dir ]]
+    COVERAGE_APP: $[[ inputs.app ]]
+    COVERAGE_NAME: $[[ inputs.name ]]
+    COVERAGE_DIFF_SCRIPT: $[[ inputs.diff-script ]]
     COVERAGE_TARGETS: $[[ inputs.targets ]]

@@ -402,10 +402,10 @@ class PagesLayoutTest(WorkspaceTestCase):
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertEqual(sha256(workspace / "public" / "index.html"), "aa87e12ae2fee50fc7874f50717299d871717e6d1fc8956f2d5d92e5cc1550d9")
-        self.assertEqual(sha256(workspace / "public" / "app-a" / "index.html"), "e92bc84816022346b51b3653429bffd86f00e7f007d7cba559edf7f61336c0fe")
-        self.assertEqual(sha256(workspace / "public" / "app-a" / "branches" / "feature-x-y" / "index.html"), "540053837cfb3dde93947e543ec7192446a10dfee6ea3b9d9533fb4b457100f0")
-        self.assertEqual(sha256(workspace / "public" / "app-b" / "index.html"), "fb1aaad8cc21d58b5995760bfc4a14ac4f1655ab0ba2ee084fcac73e4e4f8c81")
-        self.assertEqual(sha256(workspace / "public" / "app-b" / "branches" / "feature-x-y" / "index.html"), "3fce19cf0651bd5e509f6035dec564f8f59ae9eee5ee20cd3435b675d3e0c4ae")
+        self.assertEqual(sha256(workspace / "public" / "app-a" / "index.html"), "ad80203617ad951934b3b0a6891cd22ebbae6e462cf962b1d32b9a6d47928ee8")
+        self.assertEqual(sha256(workspace / "public" / "app-a" / "branches" / "feature-x-y" / "index.html"), "2be9c743cf29c11f424c8cf93b16b62a3dede7d9f0fd00cb9af4a6e188f8770a")
+        self.assertEqual(sha256(workspace / "public" / "app-b" / "index.html"), "cda59fa36ab784f649df75f2fb7e25c412f76259da32264c3331c45a4519cefb")
+        self.assertEqual(sha256(workspace / "public" / "app-b" / "branches" / "feature-x-y" / "index.html"), "f6991505cc0706e9da1febec309ab6e302b13a198bb3ece2dfba1cad55ba1175")
         self.assertEqual(sha256(workspace / ".pages-cache" / "manifests" / "app-a.json"), "12bd7de79802cdbae867fb0891f832a823cad621214fab25bb060862ad876f41")
         self.assertEqual(sha256(workspace / ".pages-cache" / "manifests" / "app-b.json"), "ce6feac090a3075b81e9ab2510fcaca099f11c3f1957502b579bae46e3ec54f5")
 
@@ -456,11 +456,10 @@ class PagesLayoutTest(WorkspaceTestCase):
 class S3LayoutTest(WorkspaceTestCase):
     def test_missing_optional_coverage_file_keeps_the_normal_report(self):
         workspace = make_workspace(self.base, "missing-diff")
-        targets = json.dumps([dict(S3_TARGET, diff_cover_file="missing.xml")])
+        targets = json.dumps([dict(S3_TARGET, diff_dir="missing")])
         result = run_indexer(workspace, s3_env(COVERAGE_TARGETS=targets))
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("diff coverage skipped", result.stderr)
         summary = (workspace / "public/index.html").read_text()
         self.assertIn(f"runs/{RUN_KEY}/html/index.html", summary)
         self.assertNotIn("diff-cover-", summary)
@@ -858,22 +857,21 @@ class S3LayoutTest(WorkspaceTestCase):
         self.assertNotIn(LEAK, (workspace / "public" / "index.html").read_text(encoding="utf-8"))
         self.assertNotIn(LEAK, (workspace / "public" / "branches" / BRANCH_KEY / "index.html").read_text(encoding="utf-8"))
 
-    def test_missing_html_report_fails_the_job(self):
-        """A job without an HTML report fails instead of publishing an empty run.
-
-        Steps
-        1. Run the indexer in a workspace that has only the summary file.
-        Expected result: exit code 1 and an error naming the missing report.
-        """
-        workspace = self.base / "no-html"
-        workspace.mkdir()
-        write_report(workspace)
+    def test_summary_only_run_has_no_links_to_missing_html(self):
+        workspace = make_workspace(self.base, "no-html")
         shutil.rmtree(workspace / S3_TARGET["html_dir"])
-
         result = run_indexer(workspace, s3_env())
-
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("ERROR: HTML coverage report not found: build/coverage_html_dsp/index.html", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        public = workspace / "public"
+        branch = public / "branches" / BRANCH_KEY
+        run = branch / "runs" / RUN_KEY
+        self.assertIsNone(read_json(run / "coverage-summary.json")["report_path"])
+        for page in [public, branch, branch / "latest", run]:
+            html = (page / "index.html").read_text()
+            self.assertIn("84.32%", html)
+            self.assertNotIn("html/index.html", html)
+            self.assertNotIn("Latest report", html)
+            self.assertNotIn("Open coverage report", html)
 
     def test_summary_without_lines_percent_fails_the_job(self):
         """A summary file in another format fails instead of publishing a run without coverage.
@@ -1368,9 +1366,8 @@ class TemplateScriptTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         files = [
-            "indexer.py", "inputs.py", "s3.py", "history.py", "render.py", "diff_reports.py", "diff_render.py",
+            "indexer.py", "inputs.py", "s3.py", "history.py", "render.py", "line_coverage.py", "diff_reports.py",
             "scripts/publish_s3.sh", "assets/table-sort.js", "assets/style.css", "assets/home.css", "assets/s3.css",
-            "assets/diff.css",
         ]
         calls = read_lines(self.log)
         self.assertEqual(len(calls), len(files))

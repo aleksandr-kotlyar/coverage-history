@@ -6,10 +6,10 @@ import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional
 
-TARGET_REQUIRED_FIELDS = ("app", "name", "job_name")
-# Optional target fields: where the producer job left the HTML report and the summary file.
-TARGET_OPTIONAL_FIELDS = ("html_dir", "summary_file", "diff_cover_file")
+SINGLE_FIELDS = ("app", "name", "report_file", "html_dir")
+TARGET_FIELDS = SINGLE_FIELDS + ("job_name", "summary_file", "diff_dir", "diff_input")
 
 
 def fail(message: str):
@@ -23,26 +23,23 @@ def slugify(ref: str) -> str:
     return (s[:63]).strip("-") or "ref"
 
 
-def target_html_dir(target: dict) -> Path:
-    return Path(target.get("html_dir") or f"build/coverage_html_{target['job_name']}")
+def target_html_dir(target: dict) -> Optional[Path]:
+    if target.get("html_dir"):
+        return Path(target["html_dir"])
+    if target.get("job_name"):
+        return Path(f"build/coverage_html_{target['job_name']}")
 
 
-def target_summary_file(target: dict) -> Path:
-    return Path(target.get("summary_file") or f"build/coverage-summary_{target['job_name']}.txt")
-
-
-def parse_lines_percent(summary_file: Path):
-    if not summary_file.exists():
-        return None
-    for line in summary_file.read_text(encoding="utf-8", errors="ignore").splitlines():
-        if line.strip().startswith("lines"):
-            parts = line.split()
-            if len(parts) >= 2 and parts[1].endswith("%"):
-                try:
-                    return float(parts[1].strip("%"))
-                except Exception:
-                    return None
-    return None
+def target_summary_file(target: dict) -> Optional[Path]:
+    report = target.get("report_file") or target.get("summary_file")
+    if report:
+        return Path(report)
+    if target.get("job_name"):
+        default = Path(f"build/coverage-summary_{target['job_name']}.txt")
+        if default.is_file() or not target.get("diff_input"):
+            return default
+    if target.get("diff_input"):
+        return Path(target["diff_input"])
 
 
 def normalize_created_at(value: str) -> str:
@@ -56,31 +53,29 @@ def load_coverage_targets_from_env():
     warnings = []
     valid = []
 
-    if not raw:
-        print("ERROR: COVERAGE_TARGETS env var is not set or empty.", file=sys.stderr)
-        return valid, warnings
-
+    single = {key: os.environ.get("COVERAGE_" + key.upper(), "").strip() for key in SINGLE_FIELDS}
+    if raw and any(single.values()):
+        fail("use targets or single-report inputs, not both")
     try:
-        parsed = json.loads(raw)
-    except Exception as e:
-        print(f"ERROR: COVERAGE_TARGETS is not valid JSON: {e}", file=sys.stderr)
-        return valid, warnings
+        parsed = json.loads(raw) if raw else [single]
+    except json.JSONDecodeError as e:
+        fail(f"COVERAGE_TARGETS is not valid JSON: {e}")
 
     if not isinstance(parsed, list):
         print("ERROR: COVERAGE_TARGETS must be a JSON array.", file=sys.stderr)
         return valid, warnings
 
-    required = TARGET_REQUIRED_FIELDS
+    repo = (os.environ.get("GITHUB_REPOSITORY") or os.environ.get("CI_PROJECT_NAME")
+            or os.environ.get("CI_PROJECT_PATH") or os.environ.get("COVERAGE_PROJECT", ""))
+    seen = set()
     for i, item in enumerate(parsed):
         if not isinstance(item, dict):
             warnings.append(f"Target #{i + 1}: expected object, got {type(item).__name__}. Skipped.")
             continue
-        missing = [k for k in required if not isinstance(item.get(k), str) or not item.get(k).strip()]
-        if missing:
-            warnings.append(f"Target #{i + 1}: missing/empty required fields: {', '.join(missing)}. Skipped.")
-            continue
-        fields = {k: item[k].strip() for k in required}
-        for key in TARGET_OPTIONAL_FIELDS:
+        if item.get("diff_cover_file"):
+            warnings.append(f"Target #{i + 1}: diff_cover_file is no longer used. Supply HTML comparisons in diff_dir.")
+        fields = {}
+        for key in TARGET_FIELDS:
             value = item.get(key)
             if value is None or (isinstance(value, str) and not value.strip()):
                 continue
@@ -88,6 +83,20 @@ def load_coverage_targets_from_env():
                 warnings.append(f"Target #{i + 1}: field {key} must be a non-empty string. Ignored.")
                 continue
             fields[key] = value.strip()
+        if not any(k in fields for k in ("report_file", "html_dir", "job_name", "summary_file", "diff_input")):
+            warnings.append(f"Target #{i + 1}: provide report_file or html_dir. Skipped.")
+            continue
+        if "report_file" in fields and ("summary_file" in fields or "diff_input" in fields):
+            fail("report_file replaces summary_file and diff_input, choose one configuration")
+        app = fields.get("app") or (repo.split("/")[-1] if len(parsed) == 1 else "")
+        if not app or app in (".", "..") or "/" in app or "\\" in app:
+            warnings.append(f"Target #{i + 1}: app must be a single directory name. Skipped.")
+            continue
+        if app in seen:
+            fail(f"duplicate coverage app: {app}")
+        seen.add(app)
+        fields["app"] = app
+        fields.setdefault("name", app)
         valid.append(fields)
     return valid, warnings
 
@@ -99,6 +108,9 @@ def read_ci_context() -> dict:
     project_url = os.environ.get("CI_PROJECT_URL", "")
     pipeline_id = os.environ.get("CI_PIPELINE_ID", "0")
     return {
+        "project": (os.environ.get("COVERAGE_PROJECT") or os.environ.get("GITHUB_REPOSITORY")
+                    or os.environ.get("CI_PROJECT_PATH") or os.environ.get("CI_PROJECT_NAME", "")),
+        "service": os.environ.get("COVERAGE_SERVICE", ""),
         "commit_url": os.environ.get("CI_COMMIT_URL") or f"{project_url}/-/commit/{commit}",
         "pipeline_url": os.environ.get("CI_PIPELINE_URL") or f"{project_url}/-/pipelines/{pipeline_id}",
         "branch": os.environ.get("COVERAGE_BRANCH") or os.environ.get("CI_COMMIT_REF_NAME", "unknown"),

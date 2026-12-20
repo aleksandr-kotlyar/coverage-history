@@ -5,13 +5,15 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 import diff_reports
 import history
 import render
-from inputs import fail, parse_lines_percent, slugify, target_html_dir, target_summary_file
+from inputs import fail, slugify, target_html_dir, target_summary_file
+from line_coverage import parse_lines_percent
 
 DEFAULT_S3_PREFIX = "coverage"
 PATH_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
@@ -86,7 +88,7 @@ def strip_diff(record: dict) -> dict:
     # Derived manifests get neither the diff helpers nor URLs that metadata of earlier runs
     # may still carry: the storage keeps relative paths only.
     return {
-        k: v for k, v in record.items() if k not in ("prev", "diff", "prev_commit") and not k.endswith("_url")
+        k: v for k, v in record.items() if k not in ("prev", "diff", "prev_commit", "prev_pipeline") and not k.endswith("_url")
     }
 
 
@@ -100,7 +102,7 @@ def run_record(context: dict, ci: dict, target: dict, coverage) -> dict:
         "project": context["project"],
         "service": context["service"],
         "name": target["name"],
-        "job_name": target["job_name"],
+        "job_name": target.get("job_name", ""),
         "branch": ci["branch"],
         "branch_slug": slugify(ci["branch"]),
         "branch_key": key,
@@ -128,13 +130,13 @@ def run(coverage_targets, ci):
 
     html_dir = target_html_dir(target)
     summary_file = target_summary_file(target)
-    if not (html_dir / "index.html").exists():
-        fail(f"HTML coverage report not found: {html_dir / 'index.html'}")
+    if not summary_file:
+        fail("S3 requires a report_file with line coverage")
     if not summary_file.exists():
         fail(f"coverage summary not found: {summary_file}")
     coverage = parse_lines_percent(summary_file)
     if coverage is None:
-        fail(f"cannot read the total line coverage from {summary_file}, expected a 'lines NN%' line")
+        fail(f"cannot read the total line coverage from {summary_file}, check the report format and line counters")
 
     record = run_record(context, ci, target, coverage)
     key = record["branch_key"]
@@ -146,7 +148,11 @@ def run(coverage_targets, ci):
     run_dir = public / "branches" / key / "runs" / run_key
     shutil.rmtree(run_dir, ignore_errors=True)
     run_dir.mkdir(parents=True)
-    shutil.copytree(html_dir, run_dir / "html")
+    if html_dir and (html_dir / "index.html").is_file():
+        shutil.copytree(html_dir, run_dir / "html")
+    else:
+        record["report_path"] = None
+        record["has_report"] = False
 
     state = context["state_dir"]
     runs = [
@@ -155,7 +161,29 @@ def run(coverage_targets, ci):
         and r.get("project") == context["project"]
         and r.get("service") == context["service"]
     ]
-    diff_reports.generate(target, record, runs, ci["default_branch"], run_dir)
+    current_file = diff_reports.input_file(target)
+    if current_file:
+        state.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(current_file, state / "input")
+        record["has_diff_input"] = True
+
+    def restore(base, path):
+        # Never use a URL or object path supplied by a previous manifest.
+        base_key = base["run_key"]
+        if not re.fullmatch(r"[0-9]+-[a-zA-Z0-9]+", base_key):
+            return False
+        endpoint = os.environ.get("COVERAGE_S3_ENDPOINT")
+        bucket = os.environ.get("COVERAGE_BUCKET")
+        if not endpoint or not bucket:
+            return False
+        source = f"s3://{bucket}/{root}/inputs/{base_key}"
+        result = subprocess.run(
+            ["s5cmd", "--endpoint-url", endpoint, "cp", "--sp", source, str(path)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        return result.returncode == 0 and path.is_file()
+
+    diff_reports.publish(target, record, runs, ci, run_dir, current_file, restore)
     write_json(run_dir / "coverage-summary.json", record)
     (run_dir / "index.html").write_text(render.s3_run(target["name"], record), encoding="utf-8")
     write_json(public / "manifests" / "runs" / f"{run_key}.json", record)
@@ -229,12 +257,16 @@ def run(coverage_targets, ci):
     for local, remote in plan:
         print(f"Coverage publish: {public}/{local} -> {remote}")
     print(f"Coverage report page:  {record['run_page_path']}")
-    print(f"Coverage HTML report:  {record['report_path']}")
+    if record["report_path"]:
+        print(f"Coverage HTML report:  {record['report_path']}")
     print(f"Coverage branch page:  {root}/branches/{key}/index.html")
     if update_latest:
         print(f"Coverage latest page:  {root}/branches/{key}/latest/index.html")
     print(f"Coverage service page: {root}/index.html")
     state.mkdir(parents=True, exist_ok=True)
     paths_file = state / "publish.paths"
-    paths_file.write_text("".join(f"{public}/{local} {remote}\n" for local, remote in plan), encoding="utf-8")
+    uploads = [f"{public}/{local} {remote}\n" for local, remote in plan]
+    if current_file:
+        uploads.insert(0, f"{state}/input {root}/inputs/{run_key}\n")
+    paths_file.write_text("".join(uploads), encoding="utf-8")
     print(f"Coverage publish: upload plan is written to {paths_file}")

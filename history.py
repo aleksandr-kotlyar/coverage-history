@@ -30,6 +30,8 @@ def annotate_history(rows):
         entry = dict(row, prev=prev, diff=coverage_diff(row.get("coverage"), prev))
         if row.get("diff_bases"):
             entry["prev_commit"] = commit_sha(previous)
+        if row.get("diff_pipelines"):
+            entry["prev_pipeline"] = str(previous.get("pipeline_id", ""))
         history.append(entry)
     return history
 
