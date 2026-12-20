@@ -13,12 +13,11 @@ include:
       app: checkout
       name: Checkout
       report-file: build/current.info
-      html-dir: build/html
       cache-key: checkout-pages-demo
       rules:
         - if: '$CI_COMMIT_BRANCH == "demo/pages"'
 
-default:
+publish-pages:
   before_script:
     - apt-get update -qq
     - apt-get install -y --no-install-recommends libcapture-tiny-perl libdatetime-perl libjson-perl libperlio-gzip-perl libtimedate-perl
@@ -28,7 +27,6 @@ default:
 test:
   stage: test
   image: python:3.12
-  before_script: []
   script:
     - python -m unittest discover -s tests
 
@@ -38,4 +36,4 @@ checkout-demo:
   script:
     - . demo/coverage.sh
   artifacts:
-    paths: [build/current.info, build/html/]
+    paths: [build/current.info]

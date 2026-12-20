@@ -36,6 +36,5 @@ jobs:
           app: checkout
           name: Checkout
           report-file: build/current.info
-          html-dir: build/html
           cache-key: checkout-pages-demo
           deploy: 'true'
