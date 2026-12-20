@@ -6,7 +6,7 @@ spec:
     image:
       description: Job image containing sh, curl, python3 and s5cmd.
     coverage-job:
-      description: Job producing the HTML report and line coverage summary.
+      description: Job producing coverage data and optional HTML.
     service:
       description: Service directory and unique job suffix.
     targets:

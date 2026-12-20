@@ -28,21 +28,12 @@ def target_html_dir(target: dict) -> Path:
 
 
 def target_summary_file(target: dict) -> Path:
-    return Path(target.get("summary_file") or f"build/coverage-summary_{target['job_name']}.txt")
-
-
-def parse_lines_percent(summary_file: Path):
-    if not summary_file.exists():
-        return None
-    for line in summary_file.read_text(encoding="utf-8", errors="ignore").splitlines():
-        if line.strip().startswith("lines"):
-            parts = line.split()
-            if len(parts) >= 2 and parts[1].endswith("%"):
-                try:
-                    return float(parts[1].strip("%"))
-                except Exception:
-                    return None
-    return None
+    if target.get("summary_file"):
+        return Path(target["summary_file"])
+    default = Path(f"build/coverage-summary_{target['job_name']}.txt")
+    if target.get("diff_input") and not default.is_file():
+        return Path(target["diff_input"])
+    return default
 
 
 def normalize_created_at(value: str) -> str:

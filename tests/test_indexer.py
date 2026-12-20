@@ -1366,7 +1366,7 @@ class TemplateScriptTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         files = [
-            "indexer.py", "inputs.py", "s3.py", "history.py", "render.py", "diff_reports.py",
+            "indexer.py", "inputs.py", "s3.py", "history.py", "render.py", "line_coverage.py", "diff_reports.py",
             "scripts/publish_s3.sh", "assets/table-sort.js", "assets/style.css", "assets/home.css", "assets/s3.css",
         ]
         calls = read_lines(self.log)
