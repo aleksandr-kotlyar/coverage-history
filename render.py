@@ -1,8 +1,9 @@
 """Standalone HTML pages for GitLab Pages and S3 coverage reports."""
 
 import html
-import re
+import stat
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 from pathlib import Path
 
 import history
@@ -15,10 +16,76 @@ def read_asset(name: str) -> str:
 
 
 TABLE_SORT_SCRIPT = read_asset("table-sort.js")
-HOME_PAGE_CSS = read_asset("home.css")
-REPORT_PAGE_CSS = read_asset("style.css")
-# Keep the original Pages history HTML byte-for-byte, including its smaller stylesheet.
-PAGES_HISTORY_CSS = re.sub(r"\.muted\s*\{[^}]*\} *", "", REPORT_PAGE_CSS, count=1)
+THEME_SCRIPT = read_asset("theme.js")
+PAGE_CSS = read_asset("style.css")
+REPORT_THEME = f"""<style>{read_asset("report.css")}</style>
+<script data-coverage-report>{THEME_SCRIPT}</script>
+""".encode("ascii")
+
+
+class ReportHead(HTMLParser):
+    """Find the end of the head without matching tags in comments or scripts."""
+
+    position = None
+
+    def handle_endtag(self, tag):
+        if tag == "head" and self.position is None:
+            self.position = self.getpos()
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "body" and self.position is None:
+            self.position = self.getpos()
+
+    def insertion_point(self, data: bytes):
+        # Latin-1 keeps byte offsets intact even for non-UTF-8 reports.
+        for offset in range(0, len(data), 4096):
+            self.feed(data[offset:offset + 4096].decode("latin-1"))
+            if self.position:
+                line, column = self.position
+                start = 0
+                for _ in range(line - 1):
+                    start = data.index(b"\n", start) + 1
+                return start + column
+
+
+def theme_reports(directory: Path):
+    # Only touch published copies. Keep the producer's encoding and all relative URLs.
+    for path in directory.rglob("*"):
+        if path.suffix.lower() not in (".html", ".htm") or path.is_symlink() or not path.is_file():
+            continue
+        data = path.read_bytes()
+        if b"<script data-coverage-report>" in data:
+            continue
+        pos = ReportHead().insertion_point(data)
+        if pos is None:
+            continue
+        mode = path.stat().st_mode
+        if not mode & stat.S_IWUSR:
+            path.chmod(mode | stat.S_IWUSR)
+        with path.open("r+b") as stream:
+            stream.seek(pos)
+            stream.write(REPORT_THEME)
+            stream.write(memoryview(data)[pos:])
+
+
+def page_start(title: str, extra_css: str = "") -> str:
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{html.escape(title)}</title>
+<script>{THEME_SCRIPT}</script>
+<style>
+{PAGE_CSS}
+{extra_css}
+</style></head><body><div class="card">
+<header>
+<h1>{html.escape(title)}</h1>
+<div class="theme-picker" role="group" aria-label="Color theme" hidden>
+<button type="button" data-theme="light">
+<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>Light</button>
+<button type="button" data-theme="dark">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/></svg>Dark</button>
+</div>
+</header>"""
 
 
 def table_sort_script(table_id: str) -> str:
@@ -88,17 +155,12 @@ def pages_summary(unit_name: str, nav_targets, rows, default_branch: str):
     for t in nav_targets:
         nav_links.append(f'<a class="btn" href="../{t["app"]}/">{t["name"]} Coverage</a>')
 
-    return f"""<!doctype html>
-<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
-<title>{unit_name} Coverage</title>
-<style>
-{REPORT_PAGE_CSS}
-</style></head><body><div class=\"card\"><h1>{unit_name} Coverage</h1>
+    return f"""{page_start(f"{unit_name} Coverage")}
 <div class=\"nav\">{''.join(nav_links)}</div>
 <p class=\"muted\">Select a branch for its history or a coverage percentage for the full report.</p>
-<table id="summary-table"><thead><tr><th class="sortable" data-sort-type="string">Branch</th><th class="sortable" data-sort-type="date">Run Date</th><th>Commit</th><th>Pipeline</th><th>Coverage</th><th>Prev</th><th>Diff</th><th>{default_branch}</th><th>Vs {default_branch}</th></tr></thead><tbody>
+<div class="table-scroll"><table id="summary-table"><thead><tr><th class="sortable" data-sort-type="string">Branch</th><th class="sortable" data-sort-type="date">Run Date</th><th>Commit</th><th>Pipeline</th><th>Coverage</th><th>Prev</th><th>Diff</th><th>{default_branch}</th><th>Vs {default_branch}</th></tr></thead><tbody>
 {''.join(lines) if lines else f'<tr><td colspan="9">No {unit_name} reports found.</td></tr>'}
-</tbody></table></div>
+</tbody></table></div></div>
 <script>
 {table_sort_script("summary-table")}
 </script>
@@ -119,16 +181,11 @@ def pages_branch(unit_name: str, branch: str, rows):
             f"{diff_cell(r, report_dir, r['diff'])}"
             "</tr>"
         )
-    return f"""<!doctype html>
-<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
-<title>{unit_name} Branch History: {branch}</title>
-<style>
-{PAGES_HISTORY_CSS}
-</style></head><body><div class=\"card\"><h1>{unit_name} Branch History: {branch}</h1>
+    return f"""{page_start(f"{unit_name} Branch History: {branch}")}
 <div class=\"nav\"><a class=\"btn\" href=\"../../\">Back to Summary</a></div>
-<table id="history-table"><thead><tr><th class="sortable" data-sort-type="date">Run Date</th><th>Commit</th><th>Pipeline</th><th>Coverage</th><th>Prev</th><th>Diff</th></tr></thead><tbody>
+<div class="table-scroll"><table id="history-table"><thead><tr><th class="sortable" data-sort-type="date">Run Date</th><th>Commit</th><th>Pipeline</th><th>Coverage</th><th>Prev</th><th>Diff</th></tr></thead><tbody>
 {''.join(lines) if lines else '<tr><td colspan="6">No branch history found.</td></tr>'}
-</tbody></table></div>
+</tbody></table></div></div>
 <script>
 {table_sort_script("history-table")}
 </script>
@@ -140,13 +197,8 @@ def pages_home(targets):
         f"<a class=\"btn\" href=\"{t['app']}/\">{t['name']} Coverage</a>" for t in targets
     )
     names = "/".join(t["name"] for t in targets)
-    return f"""<!doctype html>
-<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
-<title>Coverage Home</title>
-<style>
-{HOME_PAGE_CSS}
-</style></head><body><div class=\"card\"><h1>Coverage Home</h1>
-<p class=\"desc\">Single Pages deployment with links to {names} reports.</p>
+    return f"""{page_start("Coverage Home", read_asset("home.css"))}
+<p class="muted">Single Pages deployment with links to {names} reports.</p>
 <div class=\"grid\">{buttons}</div>
 </div></body></html>"""
 
@@ -174,18 +226,12 @@ def fmt_run_date(value) -> str:
 
 def render_table_page(title: str, nav_links, intro: str, table_id: str, header: str, rows_html: str) -> str:
     nav = "".join(f'<a class="btn" href="{href}">{html.escape(label)}</a>' for label, href in nav_links)
-    return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{html.escape(title)}</title>
-<style>
-{REPORT_PAGE_CSS}
-{read_asset("s3.css")}
-</style></head><body><div class="card"><h1>{html.escape(title)}</h1>
+    return f"""{page_start(title, read_asset("s3.css"))}
 <div class="nav">{nav}</div>
 <p class="muted">{intro}</p>
-<table id="{table_id}"><thead><tr>{header}</tr></thead><tbody>
+<div class="table-scroll"><table id="{table_id}"><thead><tr>{header}</tr></thead><tbody>
 {rows_html}
-</tbody></table></div>
+</tbody></table></div></div>
 <script>
 {table_sort_script(table_id)}
 </script>
@@ -272,16 +318,11 @@ def s3_run(name: str, record: dict) -> str:
         ("Lines coverage", fmt_cov(record["coverage"])),
     )
     rows = "".join(f"<tr><th>{label}</th><td>{value}</td></tr>" for label, value in fields)
-    return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{html.escape(title)}</title>
-<style>
-{REPORT_PAGE_CSS}
-</style></head><body><div class="card"><h1>{html.escape(title)}</h1>
+    return f"""{page_start(title)}
 <div class="nav">{report}<a class="btn" href="../../index.html">Branch history</a><a class="btn" href="../../../../index.html">{html.escape(name)} coverage</a></div>
-<table><tbody>
+<div class="table-scroll"><table><tbody>
 {rows}
-</tbody></table></div>
+</tbody></table></div></div>
 </body></html>"""
 
 
@@ -292,7 +333,8 @@ def s3_latest(name: str, record: dict) -> str:
     label = "Open coverage report" if record["report_path"] else "Branch history"
     title = f"{name} latest coverage: {record['branch']}"
     return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0; url={report_href}">
+<html lang="en"><head><meta charset="utf-8"><script>{THEME_SCRIPT}</script><style>{PAGE_CSS}</style>
+<meta http-equiv="refresh" content="0; url={report_href}">
 <title>{html.escape(title)}</title></head><body>
 <p>Latest coverage report of branch <code>{html.escape(record['branch'])}</code>: run {html.escape(record['run_key'])}, pipeline #{html.escape(record['pipeline_id'])}, lines {fmt_cov(record["coverage"])}.</p>
 <p><a href="{report_href}">{label}</a>.</p>

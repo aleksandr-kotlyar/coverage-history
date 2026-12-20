@@ -67,7 +67,8 @@ publish-pages:
       indexer=$(mktemp -d)
       mkdir "$indexer/assets"
       for file in indexer.py inputs.py pages.py history.py render.py line_coverage.py diff_reports.py \
-                  assets/table-sort.js assets/style.css assets/home.css; do
+                  assets/table-sort.js assets/style.css assets/home.css \
+                  assets/theme.js assets/report.css; do
         path=$(printf %s "$file" | sed 's|/|%2F|g')
         curl -fsS --retry 2 --header "JOB-TOKEN: $CI_JOB_TOKEN" \
           "$CI_API_V4_URL/projects/$COVERAGE_INDEXER_PROJECT/repository/files/$path/raw?ref=$COVERAGE_INDEXER_REF" \

@@ -182,6 +182,7 @@ def run(coverage_targets, ci):
         return result.returncode == 0 and path.is_file()
 
     diff_reports.publish(target, record, runs, ci, run_dir, current_file, restore)
+    render.theme_reports(run_dir)
     write_json(run_dir / "coverage-summary.json", record)
     (run_dir / "index.html").write_text(render.s3_run(target["name"], record), encoding="utf-8")
     write_json(public / "manifests" / "runs" / f"{run_key}.json", record)

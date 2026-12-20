@@ -109,6 +109,7 @@ def build_models(unit: str, reports_dir: Path, manifests_dir: Path, public_dir: 
 
         if src_dir.is_dir():
             shutil.copytree(src_dir, public_dir / report_dir, dirs_exist_ok=True)
+            render.theme_reports(public_dir / report_dir)
         valid.append(r)
 
     save_manifest(manifest, valid)

@@ -1,0 +1,12 @@
+/* Dim the viewport without recolouring coverage markers or intercepting clicks. */
+@media screen and (forced-colors: none) {
+  :root[data-coverage-theme="dark"]::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 2147483647;
+    pointer-events: none;
+    background: rgb(10 22 42 / 32%);
+    mix-blend-mode: multiply;
+  }
+}
