@@ -17,15 +17,20 @@ class ReportLinksTest(unittest.TestCase):
         self.root = Path(tmp.name)
         self.diffs = self.root / "comparisons"
 
-    def publish(self, layout, pipeline, branch, coverage, html=True):
+    def publish(self, layout, pipeline, branch, coverage, html=True, script=None):
         target = dict(S3_TARGET, diff_dir="comparisons")
+        if script:
+            target["diff_input"] = "run.info"
+            (self.root / "run.info").write_text(f"data-{pipeline}")
         shutil.rmtree(self.root / "build", ignore_errors=True)
         write_report(self.root, f"{coverage}%")
         if not html:
             shutil.rmtree(self.root / target["html_dir"])
         env = s3_env if layout == "s3" else ci_env
-        result = run_indexer(self.root, env(pipeline_id=str(pipeline), branch=branch,
-                                             COVERAGE_TARGETS=json.dumps([target])))
+        result = run_indexer(self.root, env(
+            pipeline_id=str(pipeline), branch=branch, COVERAGE_TARGETS=json.dumps([target]),
+            COVERAGE_DIFF_SCRIPT=script or "", COVERAGE_PROJECT="sample-project",
+        ))
         self.assertEqual(result.returncode, 0, result.stderr)
         site = self.root / "public"
         if layout == "s3":
@@ -68,6 +73,38 @@ class ReportLinksTest(unittest.TestCase):
 
     def test_pages_reports(self):
         self.compare("pages")
+
+    def test_tool_receives_two_exact_inputs_and_ci_context(self):
+        tool = self.root / "compare"
+        tool.write_text("""#!/bin/sh
+set -eu
+test "$(cat "$COVERAGE_CURRENT_FILE")" = "data-$COVERAGE_PIPELINE_ID"
+test "$(cat "$COVERAGE_BASE_FILE")" = "data-$COVERAGE_BASE_PIPELINE_ID"
+echo "$COVERAGE_PROJECT $COVERAGE_APP $COVERAGE_BRANCH $COVERAGE_BASE_BRANCH" > "$COVERAGE_DIFF_DIR/index.html"
+""")
+        tool.chmod(0o755)
+        branch = "feature/a & b"
+        self.publish("pages", 1, "master", 90, script=tool)
+        self.publish("pages", 2, branch, 70, script=tool)
+        site = self.publish("pages", 3, branch, 80, script=tool)
+        for pipeline, base in ((1, "master"), (2, branch)):
+            path = site / f"feature-a-b/3/diff/{pipeline}/index.html"
+            self.assertEqual(path.read_text().strip(), f"sample-project dsp {branch} {base}")
+        self.assertFalse(any(b"data-3" in p.read_bytes() for p in site.rglob("*") if p.is_file()))
+
+    def test_prebuilt_wins_and_failed_script_cannot_publish_partial_html(self):
+        self.publish("pages", 1, "master", 90, script="./missing")
+        self.publish("pages", 2, "topic", 70, script="./missing")
+        page = self.diffs / "1/index.html"
+        page.parent.mkdir(parents=True)
+        page.write_text("prebuilt")
+        tool = self.root / "compare"
+        tool.write_text('#!/bin/sh\necho partial > "$COVERAGE_DIFF_DIR/index.html"\nexit 1\n')
+        tool.chmod(0o755)
+        site = self.publish("pages", 3, "topic", 80, script=tool)
+        self.assertEqual((site / "topic/3/diff/1/index.html").read_text(), "prebuilt")
+        self.assertFalse((site / "topic/3/diff/2").exists())
+        self.assertIn("<td>+10.00%</td>", (site / "index.html").read_text())
 
     def test_pages_link_each_percentage_to_its_own_run(self):
         self.publish("pages", 2, "topic", 70)

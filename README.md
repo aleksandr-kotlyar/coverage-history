@@ -91,14 +91,45 @@ Without HTML, the dashboard shows the percentage as plain text.
 
 ### Optional comparisons
 
-Generate HTML with your coverage tool and set `diff_dir` on the target.
-For example, with `"diff_dir": "build/comparisons"`, put the report against
-pipeline 105 in `build/comparisons/105/index.html` with its assets.
-
 **Diff** links to the comparison with the previous pipeline on the branch.
 **Vs main** uses the latest published pipeline on the default branch.
-If the matching page is missing, the delta stays visible without a link.
-This replaces `diff_cover_file`. Existing published comparisons keep their links.
+Without matching HTML the delta stays visible as text.
+
+To run your own tool, install it in the publishing job and check out your
+trusted executable. Add these inputs to either GitHub Action.
+
+```yaml
+with:
+  targets: '[{"app":"shop","name":"Checkout","job_name":"unit","diff_input":"build/current.info"}]'
+  diff-script: ./ci/compare.sh
+```
+
+The script runs once per available pair. Read `COVERAGE_CURRENT_FILE` and
+`COVERAGE_BASE_FILE`, then write `index.html` and assets under `COVERAGE_DIFF_DIR`.
+For LCOV, fetch both commits and run the following script.
+
+```sh
+#!/bin/sh
+set -eu
+patch=$(mktemp)
+trap 'rm -f "$patch"' EXIT
+git diff --no-prefix "$COVERAGE_BASE_SHA" "$COVERAGE_COMMIT_SHA" -- > "$patch"
+genhtml "$COVERAGE_CURRENT_FILE" --baseline-file "$COVERAGE_BASE_FILE" \
+  --diff-file "$patch" -o "$COVERAGE_DIFF_DIR"
+```
+
+The script also gets `COVERAGE_PROJECT`, `COVERAGE_SERVICE`, `COVERAGE_APP`,
+`COVERAGE_BRANCH`, `COVERAGE_DEFAULT_BRANCH`, `COVERAGE_BASE_BRANCH`,
+`COVERAGE_PIPELINE_ID` and `COVERAGE_BASE_PIPELINE_ID`.
+On GitLab set `COVERAGE_DIFF_SCRIPT` and make the executable available to the job.
+
+Setting `diff_input` saves the raw file in the Pages cache or uploads it to
+`<prefix>/<project>/<service>/inputs/<run-key>` in the same S3 bucket.
+Restrict bucket access if it contains private data. Only run trusted scripts.
+
+Already have HTML? With `"diff_dir": "build/comparisons"`, put the comparison
+against pipeline 105 in `build/comparisons/105/index.html`. It takes precedence
+over the script. Existing reports published with `diff_cover_file` keep their links.
 
 ## GitHub Actions
 

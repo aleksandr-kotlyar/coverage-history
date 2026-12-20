@@ -42,13 +42,14 @@ done
 [ -n "$PYTHON" ] || fail "python3 is required to run the coverage indexer"
 
 # Every job gets its own empty state directory, so files of another job can never leak in.
-# It keeps the downloaded run metadata and the upload plan, nothing else.
+# Raw comparison inputs stay separate from the public run directory.
 state_dir="$(mktemp -d)"
+trap 'rm -f "$state_dir/input"' EXIT
 export COVERAGE_STATE_DIR="$state_dir"
 mkdir -p "$state_dir/manifests/runs"
 
 # In merge request pipelines CI_COMMIT_REF_NAME is refs/merge-requests/<iid>/head.
-COVERAGE_BRANCH="${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-${CI_COMMIT_REF_NAME:-unknown}}"
+COVERAGE_BRANCH="${COVERAGE_BRANCH:-${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-${CI_COMMIT_REF_NAME:-unknown}}}"
 export COVERAGE_BRANCH
 
 # s5cmd takes AWS credentials, the storage is described by an s3cfg (a File variable), so the
@@ -124,7 +125,7 @@ else
     [ "$s5cmd_status" -eq 0 ] || fail "cannot download the metadata of earlier runs, the job stops to keep the published history and latest intact"
 fi
 
-"$PYTHON" "$COVERAGE_INDEXER_DIR/indexer.py"
+COVERAGE_S3_ENDPOINT="$scheme://$host_base" "$PYTHON" "$COVERAGE_INDEXER_DIR/indexer.py"
 [ -s "$state_dir/publish.paths" ] || fail "indexer did not write $state_dir/publish.paths"
 
 # The plan lists "<local path> <storage key>" per line: the run itself first, latest/ last.

@@ -184,7 +184,7 @@ class PublishWithRealS5cmd(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def publish(self, name, pipeline_id=T.PIPELINE_ID):
+    def publish(self, name, pipeline_id=T.PIPELINE_ID, **overrides):
         workspace = T.make_workspace(self.base, name)
         env = {
             **T.clean_env(),
@@ -197,8 +197,31 @@ class PublishWithRealS5cmd(unittest.TestCase):
             "COVERAGE_INDEXER_DIR": str(REPO_ROOT),
             "COVERAGE_S3CFG": str(self.s3cfg),
             "COVERAGE_TARGETS": json.dumps([T.S3_TARGET]),
+            **overrides,
         }
         return subprocess.run(["sh", str(SCRIPT)], cwd=workspace, env=env, capture_output=True, text=True, check=False)
+
+    def test_diff_script_gets_the_selected_objects_without_storage_credentials(self):
+        tool = self.base / "compare"
+        tool.write_text("""#!/bin/sh
+set -eu
+test -z "${AWS_SECRET_ACCESS_KEY-}${AWS_ACCESS_KEY_ID-}${COVERAGE_S3CFG-}${COVERAGE_BUCKET-}"
+echo "$COVERAGE_PROJECT/$COVERAGE_SERVICE" > "$COVERAGE_DIFF_DIR/index.html"
+cat "$COVERAGE_BASE_FILE" "$COVERAGE_CURRENT_FILE" >> "$COVERAGE_DIFF_DIR/index.html"
+""")
+        tool.chmod(0o755)
+        raw = self.base / "data.info"
+        for pipeline, branch in (("100", "main"), ("101", T.BRANCH), ("102", T.BRANCH)):
+            raw.write_text(f"run {pipeline}\n")
+            result = self.publish(pipeline, pipeline, COVERAGE_BRANCH=branch, CI_DEFAULT_BRANCH="main",
+                                  COVERAGE_DIFF_SCRIPT=tool,
+                                  COVERAGE_TARGETS=json.dumps([dict(T.S3_TARGET, diff_input=str(raw))]))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn(T.BUCKET, result.stderr + result.stdout)
+        run = f"{T.SERVICE_ROOT}/branches/{T.BRANCH_KEY}/runs/102-{T.SHORT_SHA}"
+        for base in ("100", "101"):
+            report = self.fake.object(f"{run}/diff/{base}/index.html")
+            self.assertEqual(report.decode(), f"{T.PROJECT}/dsp\nrun {base}\nrun 102\n")
 
     def test_cli_has_the_flags_the_script_uses(self):
         """The script relies on --endpoint-url and on nothing that s5cmd does not define.
