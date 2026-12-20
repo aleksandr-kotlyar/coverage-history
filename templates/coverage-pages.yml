@@ -1,0 +1,80 @@
+spec:
+  component: [sha]
+  inputs:
+    coverage-job:
+      description: Job that uploads the coverage report and optional HTML as artifacts.
+    indexer-project:
+      description: Numeric project ID or URL-encoded path of the project hosting this component.
+    report-file:
+      description: LCOV, XML or JSON report. LCOV comparisons run automatically with Git and genhtml.
+      default: ''
+    html-dir:
+      description: Directory containing index.html and its assets.
+      default: ''
+    app:
+      description: Pages directory. Defaults to the repository name.
+      default: ''
+    name:
+      description: Dashboard title. Defaults to app.
+      default: ''
+    targets:
+      description: JSON array for multiple apps. Use instead of single-report inputs.
+      default: ''
+    diff-script:
+      description: Trusted executable to generate HTML comparisons instead of automatic genhtml.
+      default: ''
+    cache-key:
+      description: Cache key shared by all runs of this dashboard.
+      default: coverage-history-pages-v1
+    image:
+      description: Job image with Python 3 and curl. Include Git and genhtml for LCOV comparisons.
+      default: python:3.12
+    stage:
+      default: deploy
+    rules:
+      type: array
+      default:
+        - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+---
+coverage-pages:
+  stage: $[[ inputs.stage ]]
+  image: $[[ inputs.image ]]
+  needs:
+    - job: $[[ inputs.coverage-job ]]
+      artifacts: true
+  rules: $[[ inputs.rules ]]
+  resource_group: coverage-pages
+  cache:
+    key: $[[ inputs.cache-key ]]
+    paths: [.pages-cache/]
+  variables:
+    GIT_STRATEGY: fetch
+    GIT_DEPTH: "0"
+    COVERAGE_LAYOUT: pages
+    COVERAGE_REQUIRE_REPORT: "true"
+    COVERAGE_INDEXER_PROJECT: $[[ inputs.indexer-project ]]
+    COVERAGE_INDEXER_REF: $[[ component.sha ]]
+    COVERAGE_REPORT_FILE: $[[ inputs.report-file ]]
+    COVERAGE_HTML_DIR: $[[ inputs.html-dir ]]
+    COVERAGE_APP: $[[ inputs.app ]]
+    COVERAGE_NAME: $[[ inputs.name ]]
+    COVERAGE_TARGETS: $[[ inputs.targets ]]
+    COVERAGE_DIFF_SCRIPT: $[[ inputs.diff-script ]]
+  script:
+    - |
+      set -eu
+      indexer=$(mktemp -d)
+      mkdir "$indexer/assets"
+      for file in indexer.py inputs.py pages.py history.py render.py line_coverage.py diff_reports.py \
+                  assets/table-sort.js assets/style.css assets/home.css; do
+        path=$(printf %s "$file" | sed 's|/|%2F|g')
+        curl -fsS --retry 2 --header "JOB-TOKEN: $CI_JOB_TOKEN" \
+          "$CI_API_V4_URL/projects/$COVERAGE_INDEXER_PROJECT/repository/files/$path/raw?ref=$COVERAGE_INDEXER_REF" \
+          -o "$indexer/$file"
+      done
+      export COVERAGE_BRANCH="${COVERAGE_BRANCH:-${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-$CI_COMMIT_REF_NAME}}"
+      # Only publish files created by this job, even when the checkout has a public/ directory.
+      mkdir .coverage-site
+      COVERAGE_PUBLIC_DIR=.coverage-site python3 "$indexer/indexer.py"
+  pages:
+    publish: .coverage-site
