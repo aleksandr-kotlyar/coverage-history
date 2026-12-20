@@ -29,9 +29,15 @@ across runs. The cache includes reports, manifests and comparison inputs.
 ## Light and dark themes
 
 The dashboard follows your system theme until you select **Light** or
-**Dark**. Your browser remembers the choice for this site. Dark mode dims
-published HTML reports and comparisons without inverting coverage colors.
-Pages applies the style to cached runs too. S3 applies it to new uploads.
+**Dark**. Your browser remembers the choice for this site.
+
+Coverage History detects the HTML generator independently of `report-file`.
+It switches gcovr's GitHub themes and uses the built-in dark styles in
+coverage.py, LLVM and ReportGenerator when available. It supplies dark
+palettes for LCOV `genhtml` reports and diffs, JaCoCo and Istanbul.
+Unrecognized HTML keeps its original styles.
+
+Pages applies themes to cached runs too. S3 applies them to new uploads.
 
 ## Multiple apps
 

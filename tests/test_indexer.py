@@ -401,11 +401,11 @@ class PagesLayoutTest(WorkspaceTestCase):
 
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertEqual(second.returncode, 0, second.stderr)
-        self.assertEqual(sha256(workspace / "public" / "index.html"), "ba153704087a1ec49b6466322f961787b97f7800aaf5019a246f27f873a866a9")
-        self.assertEqual(sha256(workspace / "public" / "app-a" / "index.html"), "fe962d62e4eacf238bdeb3152d8d098e0ceea1af0c8f6fc5806045fc23982f57")
-        self.assertEqual(sha256(workspace / "public" / "app-a" / "branches" / "feature-x-y" / "index.html"), "f8149e20159fc9c262da94c87f7e72d731996538d7a51b38ca249ebd32bd44a2")
-        self.assertEqual(sha256(workspace / "public" / "app-b" / "index.html"), "f3e2caa2510526dd54d5b60d62a7577d60a5fd764d9591511a95bc1be7122a02")
-        self.assertEqual(sha256(workspace / "public" / "app-b" / "branches" / "feature-x-y" / "index.html"), "a80cb19c28a881159036566c1e7944ef29449166ce32975cdb4ae893474c9b73")
+        self.assertEqual(sha256(workspace / "public" / "index.html"), "8df9f17910e7f927d1bed4ea07bc2ab7b88b9aa8ceaec8fcebaff875c4a7feb3")
+        self.assertEqual(sha256(workspace / "public" / "app-a" / "index.html"), "9bc7a6730a984b18baae786e53ac762278cf658763cf97d76075b27d2ba08409")
+        self.assertEqual(sha256(workspace / "public" / "app-a" / "branches" / "feature-x-y" / "index.html"), "7fbad3959d2be3afb69b85bd0a20a9589384ac6c4f4207782d20a9f707928961")
+        self.assertEqual(sha256(workspace / "public" / "app-b" / "index.html"), "267289430bc2648859b37a6b20813fafd82176c95664850c46e50f25fb3ec68b")
+        self.assertEqual(sha256(workspace / "public" / "app-b" / "branches" / "feature-x-y" / "index.html"), "75c57da28146f6f69dc8a995fabd035c561ede650c67e898c4cb222871c18b57")
         self.assertEqual(sha256(workspace / ".pages-cache" / "manifests" / "app-a.json"), "12bd7de79802cdbae867fb0891f832a823cad621214fab25bb060862ad876f41")
         self.assertEqual(sha256(workspace / ".pages-cache" / "manifests" / "app-b.json"), "ce6feac090a3075b81e9ab2510fcaca099f11c3f1957502b579bae46e3ec54f5")
 
@@ -1383,7 +1383,7 @@ class TemplateScriptTest(unittest.TestCase):
         files = [
             "indexer.py", "inputs.py", "s3.py", "history.py", "render.py", "line_coverage.py", "diff_reports.py",
             "scripts/publish_s3.sh", "assets/table-sort.js", "assets/style.css", "assets/home.css", "assets/s3.css",
-            "assets/theme.js", "assets/report.css",
+            "assets/theme.js", "assets/report.css", "assets/genhtml.css", "assets/gcovr.css",
         ]
         calls = read_lines(self.log)
         self.assertEqual(len(calls), len(files))
