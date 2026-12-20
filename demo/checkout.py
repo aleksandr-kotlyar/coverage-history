@@ -6,6 +6,8 @@ def shipping(subtotal, *, pickup=False, express=False):
             raise ValueError("Express delivery requires a shipping address")
         return 0
     if express:
+        if subtotal >= 100:
+            return 0
         return 12
     if subtotal >= 50:
         return 0

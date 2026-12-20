@@ -12,3 +12,10 @@ class ShippingTest(unittest.TestCase):
 
     def test_express_delivery(self):
         self.assertEqual(shipping(50, express=True), 12)
+
+    def test_pickup_is_free(self):
+        self.assertEqual(shipping(20, pickup=True), 0)
+
+    def test_pickup_excludes_express_delivery(self):
+        with self.assertRaises(ValueError):
+            shipping(20, pickup=True, express=True)
