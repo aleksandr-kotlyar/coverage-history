@@ -23,7 +23,7 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: ./actions/pages
         with:
-          targets: '[{"app":"shop","name":"Checkout","job_name":"unit","summary_file":"build/coverage.xml"}]'
+          report-file: build/coverage.xml
           cache-key: coverage-smoke
       - uses: ./
         env:
@@ -31,8 +31,8 @@ jobs:
           S5CMD_STUB_ENV: ${{ runner.temp }}/stub-env
           S5CMD_STUB_BUCKET: ${{ runner.temp }}/bucket
         with:
-          targets: '[{"app":"shop","name":"Checkout","job_name":"unit","summary_file":"build/coverage.xml"}]'
-          service: unit
+          report-file: build/coverage.xml
+          html-dir: build/coverage_html_unit
           bucket: test-bucket
           s3cfg: |
             access_key = example
@@ -40,8 +40,11 @@ jobs:
             host_base = storage.invalid
       - name: Check links, upload destination and secret file cleanup
         run: |
-          grep -F "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" .pages-cache/manifests/shop.json
-          grep -F '"coverage": 84.0' .pages-cache/manifests/shop.json
+          manifest=".pages-cache/manifests/${GITHUB_REPOSITORY##*/}.json"
+          grep -F "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" "$manifest"
+          grep -F '"coverage": 84.0' "$manifest"
           grep -F '"coverage": 84.0' public/manifests/index.json
           grep -F "s3://test-bucket/coverage/$GITHUB_REPOSITORY/unit/index.html" "$RUNNER_TEMP/calls"
+          test -f public/branches/*/runs/*/html/index.html
+          if grep -F '/inputs/' "$RUNNER_TEMP/calls"; then exit 1; fi
           test -z "$(find "$RUNNER_TEMP" -name 'coverage-s3cfg.*' -print -quit)"

@@ -34,7 +34,8 @@
 #       COVERAGE_S3CFG: "$S3CMD_REPORTS"
 #       COVERAGE_INDEXER_PROJECT: your-group%2Fcoverage-history
 #       COVERAGE_INDEXER_REF: v1.2.3   # same ref as in the include above
-#       COVERAGE_TARGETS: '[{"app":"unit","name":"Unit","job_name":"unit_coverage","html_dir":"reports/coverage/html","summary_file":"reports/coverage/lcov.info"}]'
+#       COVERAGE_REPORT_FILE: reports/coverage/lcov.info
+#       COVERAGE_HTML_DIR: reports/coverage/html
 #
 # Optional variables of a job:
 #   - COVERAGE_PROJECT (default CI_PROJECT_NAME): the project segment of the storage path;

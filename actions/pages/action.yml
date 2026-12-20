@@ -1,13 +1,25 @@
 name: Coverage History for GitHub Pages
 description: Build a coverage dashboard, upload a Pages artifact and optionally deploy it.
 inputs:
+  report-file:
+    description: Original LCOV, XML or JSON coverage report.
+    default: ''
+  html-dir:
+    description: Directory containing index.html and its assets.
+    default: ''
+  app:
+    description: History directory on Pages and app ID for comparisons. Defaults to the repository name.
+    default: ''
+  name:
+    description: Dashboard title. Defaults to app.
+    default: ''
   diff-script:
-    description: Trusted executable to compare two diff_input files and write HTML.
+    description: Trusted executable to compare two reports and write HTML.
     required: false
     default: ''
   targets:
-    description: JSON array of coverage targets with app, name and job_name.
-    required: true
+    description: JSON array for multiple apps. Use instead of single-report inputs.
+    default: ''
   deploy:
     description: Set to true in a trusted job with Pages deployment permissions.
     default: 'false'
@@ -33,6 +45,10 @@ runs:
       env:
         COVERAGE_LAYOUT: pages
         COVERAGE_DIFF_SCRIPT: ${{ inputs.diff-script }}
+        COVERAGE_REPORT_FILE: ${{ inputs.report-file }}
+        COVERAGE_HTML_DIR: ${{ inputs.html-dir }}
+        COVERAGE_APP: ${{ inputs.app }}
+        COVERAGE_NAME: ${{ inputs.name }}
         COVERAGE_TARGETS: ${{ inputs.targets }}
         CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         CI_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

@@ -32,13 +32,13 @@ def update_with_current_run(target: dict, ci: dict, reports_dir: Path, manifests
     pipeline_id = ci["pipeline_id"]
     src = target_html_dir(target)
     summary = target_summary_file(target)
-    cov = parse_lines_percent(summary)
-    if cov is None and (summary.is_file() or target.get("summary_file")):
+    cov = parse_lines_percent(summary) if summary else None
+    if cov is None and summary and (summary.is_file() or target.get("summary_file") or target.get("report_file")):
         print(f"WARNING: cannot read the total line coverage from {summary}", file=sys.stderr)
-    has_html = (src / "index.html").is_file()
+    has_html = src and (src / "index.html").is_file()
     if not has_html and cov is None:
         if os.environ.get("COVERAGE_REQUIRE_REPORT") == "true":
-            fail(f"HTML coverage report not found: {src / 'index.html'}")
+            fail(f"HTML coverage report not found: {src / 'index.html'}" if src else "no readable coverage report")
         return
 
     slug = slugify(branch)

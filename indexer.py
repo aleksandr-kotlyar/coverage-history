@@ -22,6 +22,7 @@ def print_target_warnings(target_warnings):
 def main():
     coverage_targets, target_warnings = inputs.load_coverage_targets_from_env()
     if not coverage_targets:
+        print_target_warnings(target_warnings)
         inputs.fail("no valid coverage targets found. Job failed.")
 
     # The S3 template downloads only the modules needed for that layout.
