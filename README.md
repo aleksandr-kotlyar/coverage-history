@@ -29,7 +29,7 @@ On S3, **Latest report** opens the newest run’s HTML when available.
 | [S3 or MinIO](#s3-with-gitlab-cicd) | [GitLab CI/CD template](ci/s3-publish.gitlab-ci.yml) | Available. Tested with GitLab CI and MinIO. |
 | [S3 or MinIO](#s3) | [GitLab CI/CD component](templates/s3.yml) | [GitLab CI/CD Catalog](https://gitlab.com/explore/catalog/aleksandr-kotlyar/coverage-history) |
 | [S3 or MinIO](#s3-with-github-actions) | [GitHub Action](action.yml) | [GitHub Marketplace](https://github.com/marketplace/actions/coverage-history-for-s3) |
-| [GitHub Pages](#github-pages) | [GitHub Action](actions/pages/action.yml) | [Live workflow](https://github.com/aleksandr-kotlyar/coverage-history/blob/demo/pages/.github/workflows/pages-demo.yml) |
+| [GitHub Pages](#github-pages) | [GitHub Action](action.yml) | [GitHub Marketplace](https://github.com/marketplace/actions/coverage-history-for-s3) |
 
 ## Connect your coverage job
 
@@ -102,6 +102,9 @@ It takes precedence over both generators.
 
 ## GitHub Actions
 
+Use `destination: pages` for GitHub Pages or `destination: s3` for S3 and MinIO.
+The default is `s3`.
+
 Use a Linux runner with Python 3. For [LCOV comparisons](#optional-comparisons),
 install `genhtml` in the publishing job and check out the measured commit with
 full history. On pull requests the actions use the source branch and head SHA.
@@ -139,8 +142,9 @@ publish-pages:
         name: unit
         path: build
     - id: coverage
-      uses: aleksandr-kotlyar/coverage-history/actions/pages@v0.3.0
+      uses: aleksandr-kotlyar/coverage-history@v0.3.0
       with:
+        destination: pages
         report-file: build/coverage.info
         html-dir: build/html
         deploy: 'true'
@@ -162,6 +166,7 @@ untrusted pull requests.
 ```yaml
 - uses: aleksandr-kotlyar/coverage-history@v0.3.0
   with:
+    destination: s3
     report-file: build/coverage.info
     html-dir: build/html
     bucket: ${{ secrets.COVERAGE_BUCKET }}
@@ -171,7 +176,6 @@ untrusted pull requests.
       secret_key = ${{ secrets.S3_SECRET_KEY }}
 ```
 
-You can also use `aleksandr-kotlyar/coverage-history/actions/s3@v0.3.0`.
 The dashboard defaults to `coverage/<owner>/<repository>/unit/index.html`. Override
 `prefix` or `project` to choose another path. Both S3 integrations use the same
 [publisher](scripts/publish_s3.sh) and s3cfg format.

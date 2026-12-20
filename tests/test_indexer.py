@@ -904,6 +904,21 @@ class S3LayoutTest(WorkspaceTestCase):
 
 
 class PublishScriptTest(WorkspaceTestCase):
+    def test_github_rejects_invalid_destination_or_missing_s3_inputs_before_publish(self):
+        for destination, bucket, config, error in [
+            ("other", BUCKET, self.S3CFG, "destination must be pages or s3"),
+            ("s3", "", self.S3CFG, "bucket is required"),
+            ("s3", BUCKET, "", "s3cfg is required"),
+        ]:
+            with self.subTest(destination=destination, error=error):
+                env = self.publish_env(COVERAGE_BUCKET=bucket, S3CFG_CONTENT=config)
+                env.update(github_env(self.workspace, destination))
+                result = subprocess.run(["sh", GITHUB_SCRIPT], cwd=self.workspace, env=env, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+                self.assertNotIn(LEAK, result.stdout + result.stderr)
+                self.assertFalse(self.log.exists())
+
     def test_github_s3_removes_credentials_even_when_upload_fails(self):
         """The GitHub adapter limits the s3cfg file to the lifetime of the publisher.
 

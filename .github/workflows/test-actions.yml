@@ -21,12 +21,15 @@ jobs:
           PYTHONPATH=tests python3 -c 'from test_indexer import S5CMD_STUB; print(S5CMD_STUB)' > "$RUNNER_TEMP/bin/s5cmd"
           chmod +x "$RUNNER_TEMP/bin/s5cmd"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - uses: ./actions/pages
+      - name: Build the Pages artifact without storage credentials
+        uses: ./
         with:
+          destination: pages
           report-file: build/coverage.xml
           cache-key: coverage-smoke
-      - uses: ./
-        env:
+      - name: Publish to S3 with the default destination
+        uses: ./
+        env: &storage
           S5CMD_STUB_LOG: ${{ runner.temp }}/calls
           S5CMD_STUB_ENV: ${{ runner.temp }}/stub-env
           S5CMD_STUB_BUCKET: ${{ runner.temp }}/bucket
@@ -34,10 +37,20 @@ jobs:
           report-file: build/coverage.xml
           html-dir: build/coverage_html_unit
           bucket: test-bucket
-          s3cfg: |
+          s3cfg: &s3cfg |
             access_key = example
             secret_key = example
             host_base = storage.invalid
+      - run: test -f public/branches/*/runs/*/html/index.html
+      - name: Publish another service with an explicit S3 destination
+        uses: ./
+        env: *storage
+        with:
+          destination: s3
+          service: integration
+          report-file: build/coverage.xml
+          bucket: test-bucket
+          s3cfg: *s3cfg
       - name: Check links, upload destination and secret file cleanup
         run: |
           manifest=".pages-cache/manifests/${GITHUB_REPOSITORY##*/}.json"
@@ -45,6 +58,6 @@ jobs:
           grep -F '"coverage": 84.0' "$manifest"
           grep -F '"coverage": 84.0' public/manifests/index.json
           grep -F "s3://test-bucket/coverage/$GITHUB_REPOSITORY/unit/index.html" "$RUNNER_TEMP/calls"
-          test -f public/branches/*/runs/*/html/index.html
+          grep -F "s3://test-bucket/coverage/$GITHUB_REPOSITORY/integration/index.html" "$RUNNER_TEMP/calls"
           if grep -F '/inputs/' "$RUNNER_TEMP/calls"; then exit 1; fi
           test -z "$(find "$RUNNER_TEMP" -name 'coverage-s3cfg.*' -print -quit)"
