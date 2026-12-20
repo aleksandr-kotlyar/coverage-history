@@ -1,18 +1,21 @@
-name: Coverage History for S3
-description: Publish HTML coverage reports to S3 or MinIO and compare branches, pipelines and changed lines.
+name: Coverage History
+description: Publish coverage history to GitHub Pages, S3 or MinIO and compare branches and changed lines.
 author: Aleksandr Kotlyar
 branding:
   icon: bar-chart-2
   color: green
 inputs:
+  destination:
+    description: Where to publish coverage history (pages or s3).
+    default: s3
   report-file:
-    description: LCOV, XML or JSON report. LCOV comparisons run automatically with git and genhtml.
+    description: LCOV, XML or JSON report. Git and genhtml enable full HTML and comparisons for LCOV.
     default: ''
   html-dir:
-    description: Directory containing index.html and its assets.
+    description: Optional directory with index.html and assets. Takes precedence over generated HTML.
     default: ''
   app:
-    description: App ID for comparisons. Defaults to the repository name.
+    description: History directory on Pages and app ID for comparisons. Defaults to the repository name.
     default: ''
   name:
     description: Dashboard title. Defaults to app.
@@ -22,41 +25,68 @@ inputs:
     required: false
     default: ''
   targets:
-    description: JSON array containing a single coverage target.
+    description: JSON array of coverage targets. S3 accepts one target.
     default: ''
+  deploy:
+    description: Set to true in a trusted job with Pages deployment permissions.
+    default: 'false'
+  cache-key:
+    description: Cache prefix for this dashboard.
+    default: coverage-history-pages-v1
   service:
     description: Service directory within the project.
     default: unit
   bucket:
-    description: Destination bucket name.
-    required: true
+    description: Bucket name. Required for S3.
+    required: false
   s3cfg:
-    description: s3cfg text with host_base, access_key and secret_key.
-    required: true
+    description: s3cfg text with host_base, access_key and secret_key. Required for S3.
+    required: false
   project:
     description: Project path under the prefix.
     default: ${{ github.repository }}
   prefix:
     description: Root directory in the bucket.
     default: coverage
+outputs:
+  page-url:
+    description: URL of the deployed Pages site, empty for an artifact-only run.
+    value: ${{ steps.deploy.outputs.page_url }}
 runs:
   using: composite
   steps:
-    - name: Publish the report and update history
+    - name: Restore history and save the updated cache on success
+      if: inputs.destination == 'pages'
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        path: .pages-cache
+        key: ${{ inputs.cache-key }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: ${{ inputs.cache-key }}-
+    - name: Build and publish coverage history
+      id: build
       shell: bash
       env:
-        COVERAGE_LAYOUT: s3
+        COVERAGE_LAYOUT: ${{ inputs.destination }}
         COVERAGE_DIFF_SCRIPT: ${{ inputs.diff-script }}
         COVERAGE_REPORT_FILE: ${{ inputs.report-file }}
         COVERAGE_HTML_DIR: ${{ inputs.html-dir }}
         COVERAGE_APP: ${{ inputs.app }}
         COVERAGE_NAME: ${{ inputs.name }}
         COVERAGE_TARGETS: ${{ inputs.targets }}
-        COVERAGE_PROJECT: ${{ inputs.project }}
-        COVERAGE_SERVICE: ${{ inputs.service }}
-        COVERAGE_BUCKET: ${{ inputs.bucket }}
-        COVERAGE_S3_PREFIX: ${{ inputs.prefix }}
-        S3CFG_CONTENT: ${{ inputs.s3cfg }}
+        COVERAGE_PROJECT: ${{ inputs.destination == 's3' && inputs.project || '' }}
+        COVERAGE_SERVICE: ${{ inputs.destination == 's3' && inputs.service || '' }}
+        COVERAGE_BUCKET: ${{ inputs.destination == 's3' && inputs.bucket || '' }}
+        COVERAGE_S3_PREFIX: ${{ inputs.destination == 's3' && inputs.prefix || '' }}
+        S3CFG_CONTENT: ${{ inputs.destination == 's3' && inputs.s3cfg || '' }}
         CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         CI_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       run: sh "$GITHUB_ACTION_PATH/scripts/github.sh"
+    - name: Upload the coverage site
+      if: inputs.destination == 'pages'
+      uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+      with:
+        path: ${{ steps.build.outputs.site }}
+    - name: Deploy to GitHub Pages
+      if: inputs.destination == 'pages' && inputs.deploy == 'true'
+      id: deploy
+      uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5

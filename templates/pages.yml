@@ -6,10 +6,10 @@ spec:
     indexer-project:
       description: Numeric project ID or URL-encoded path of the project hosting this component.
     report-file:
-      description: LCOV, XML or JSON report. LCOV comparisons run automatically with Git and genhtml.
+      description: LCOV, XML or JSON report. Git and genhtml enable full HTML and comparisons for LCOV.
       default: ''
     html-dir:
-      description: Directory containing index.html and its assets.
+      description: Optional directory with index.html and assets. Takes precedence over generated HTML.
       default: ''
     app:
       description: Pages directory. Defaults to the repository name.
@@ -27,7 +27,7 @@ spec:
       description: Cache key shared by all runs of this dashboard.
       default: coverage-history-pages-v1
     image:
-      description: Job image with Python 3 and curl. Include Git and genhtml for LCOV comparisons.
+      description: Job image with Python 3 and curl. Include Git and genhtml for LCOV reports and comparisons.
       default: python:3.12
     stage:
       description: Pipeline stage for publication.

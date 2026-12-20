@@ -2,10 +2,10 @@ spec:
   component: [sha]
   inputs:
     report-file:
-      description: LCOV, XML or JSON report. LCOV comparisons run automatically with git and genhtml.
+      description: LCOV, XML or JSON report. Git and genhtml enable full HTML and comparisons for LCOV.
       default: ''
     html-dir:
-      description: Directory containing index.html and its assets.
+      description: Optional directory with index.html and assets. Takes precedence over generated HTML.
       default: ''
     app:
       description: App ID for comparisons. Defaults to the repository name.
@@ -19,7 +19,7 @@ spec:
     indexer-project:
       description: Numeric project ID or URL-encoded path of the project hosting this component.
     image:
-      description: Job image with sh, curl, python3 and s5cmd. Add git and genhtml for LCOV comparisons.
+      description: Job image with sh, curl, python3 and s5cmd. Add git and genhtml for LCOV reports and comparisons.
     coverage-job:
       description: Job producing coverage data and optional HTML.
     service:

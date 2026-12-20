@@ -1,4 +1,4 @@
-"""Publish prebuilt comparisons, a project's own diff, or an LCOV comparison."""
+"""Publish full HTML reports and comparisons from coverage artifacts."""
 
 import html
 import os
@@ -55,6 +55,44 @@ def input_file(target):
         return path.resolve()
 
 
+def tool_env():
+    return {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "TMPDIR") if k in os.environ}
+
+
+def check_sources(current, env):
+    # Never embed untracked CI artifacts or credentials named by an input file.
+    tracked = subprocess.check_output(["git", "ls-files", "-z"], env=env)
+    if not current.issubset(os.fsdecode(tracked).split("\0")):
+        raise ValueError("LCOV sources must be tracked in this checkout")
+
+
+def publish_html(target, source, current_file, destination):
+    if source and (source / "index.html").is_file():
+        shutil.copytree(source, destination, dirs_exist_ok=True)
+        return True
+    if target.get("html_dir") or not target.get("report_file") or not current_file:
+        return False
+    # Custom comparison scripts can also supply XML or JSON as current_file.
+    sources = lcov_sources(current_file)
+    if not sources or not shutil.which("genhtml") or not shutil.which("git"):
+        return False
+
+    env = tool_env()
+    with TemporaryDirectory() as tmp:
+        output = Path(tmp)
+        try:
+            check_sources(sources, env)
+            subprocess.run(["genhtml", current_file, "--title", html.escape(target["name"]), "-o", output],
+                           env=env, check=True)
+        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+            print(f"WARNING: full HTML report generation failed: {exc}", file=sys.stderr)
+            return False
+        if not (output / "index.html").is_file():
+            return False
+        shutil.copytree(output, destination, dirs_exist_ok=True)
+        return True
+
+
 def genhtml_command(env, name, current_file, base_file, output):
     commits = (env["COVERAGE_BASE_SHA"], env["COVERAGE_COMMIT_SHA"])
     if not all(re.fullmatch(r"[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?", sha) for sha in commits):
@@ -62,11 +100,7 @@ def genhtml_command(env, name, current_file, base_file, output):
     current, previous = lcov_sources(current_file), lcov_sources(base_file)
     if not current or not previous:
         raise ValueError("expected LCOV for both runs with source paths in this checkout")
-
-    # Never embed untracked CI artifacts or credentials named by an input file.
-    tracked = subprocess.check_output(["git", "ls-files", "-z"], env=env)
-    if not current.issubset(os.fsdecode(tracked).split("\0")):
-        raise ValueError("LCOV sources must be tracked in this checkout")
+    check_sources(current, env)
 
     patch = output.parent / "changes.patch"
     git = ["git", "--literal-pathspecs", "diff", "--no-prefix", "--no-color", "--no-ext-diff",
@@ -84,7 +118,7 @@ def genhtml_command(env, name, current_file, base_file, output):
 
 def generate(script, target, ci, base, current_file, base_file, output):
     # Only the workflow chooses the executable. CI and manifest values are data, never shell code.
-    env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "TMPDIR") if k in os.environ}
+    env = tool_env()
     env.update(
         COVERAGE_PROJECT=ci["project"], COVERAGE_SERVICE=ci["service"] or target["app"],
         COVERAGE_APP=target["app"], COVERAGE_BRANCH=ci["branch"],

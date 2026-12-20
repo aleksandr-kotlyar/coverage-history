@@ -12,39 +12,55 @@ jobs:
           persist-credentials: false
       - name: Test coverage formats and report links
         run: python3 -m unittest discover -s tests -p 'test_*reports.py'
-      - name: Make a report and install the local s5cmd test double
+      - name: Prepare HTML and install the local s5cmd test double
         run: |
-          mkdir -p build/coverage_html_unit
-          echo '<h1>Unit tests</h1>' > build/coverage_html_unit/index.html
-          echo '<coverage lines-valid="25" lines-covered="21"/>' > build/coverage.xml
+          mkdir -p build/html
+          echo '<h1>Unit tests</h1>' > build/html/index.html
+          cp tests/reports/coverage.xml tests/reports/jacoco.xml tests/reports/coverage-summary.json build/
           mkdir "$RUNNER_TEMP/bin"
           PYTHONPATH=tests python3 -c 'from test_indexer import S5CMD_STUB; print(S5CMD_STUB)' > "$RUNNER_TEMP/bin/s5cmd"
           chmod +x "$RUNNER_TEMP/bin/s5cmd"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - uses: ./actions/pages
+      - name: Build the Pages artifact without storage credentials
+        uses: ./
         with:
+          destination: pages
           report-file: build/coverage.xml
           cache-key: coverage-smoke
-      - uses: ./
-        env:
+      - name: Publish to S3 with the default destination
+        uses: ./
+        env: &storage
           S5CMD_STUB_LOG: ${{ runner.temp }}/calls
           S5CMD_STUB_ENV: ${{ runner.temp }}/stub-env
           S5CMD_STUB_BUCKET: ${{ runner.temp }}/bucket
         with:
-          report-file: build/coverage.xml
-          html-dir: build/coverage_html_unit
+          report-file: build/jacoco.xml
+          html-dir: build/html
           bucket: test-bucket
-          s3cfg: |
+          s3cfg: &s3cfg |
             access_key = example
             secret_key = example
             host_base = storage.invalid
+      - name: Check the JaCoCo percentage and supplied HTML
+        run: |
+          grep -F '"coverage": 60.0' public/manifests/index.json
+          test -f public/branches/*/runs/*/html/index.html
+      - name: Publish another service with an explicit S3 destination
+        uses: ./
+        env: *storage
+        with:
+          destination: s3
+          service: integration
+          report-file: build/coverage-summary.json
+          bucket: test-bucket
+          s3cfg: *s3cfg
       - name: Check links, upload destination and secret file cleanup
         run: |
           manifest=".pages-cache/manifests/${GITHUB_REPOSITORY##*/}.json"
           grep -F "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" "$manifest"
-          grep -F '"coverage": 84.0' "$manifest"
-          grep -F '"coverage": 84.0' public/manifests/index.json
+          grep -F '"coverage": 80.0' "$manifest"
+          grep -F '"coverage": 66.67' public/manifests/index.json
           grep -F "s3://test-bucket/coverage/$GITHUB_REPOSITORY/unit/index.html" "$RUNNER_TEMP/calls"
-          test -f public/branches/*/runs/*/html/index.html
+          grep -F "s3://test-bucket/coverage/$GITHUB_REPOSITORY/integration/index.html" "$RUNNER_TEMP/calls"
           if grep -F '/inputs/' "$RUNNER_TEMP/calls"; then exit 1; fi
           test -z "$(find "$RUNNER_TEMP" -name 'coverage-s3cfg.*' -print -quit)"

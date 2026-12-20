@@ -1,5 +1,5 @@
 #!/bin/sh
-# Both composite actions run in the caller's workspace, beside its coverage artifacts.
+# The composite actions run in the caller's workspace, beside its coverage artifacts.
 set -eu
 
 COVERAGE_INDEXER_DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -20,6 +20,7 @@ case "$COVERAGE_LAYOUT" in
     printf 'site=%s\n' "$COVERAGE_PUBLIC_DIR" >> "$GITHUB_OUTPUT"
     ;;
   s3)
+    : "${COVERAGE_BUCKET:?bucket is required for s3}"
     : "${S3CFG_CONTENT:?s3cfg is required}"
     COVERAGE_S3CFG=$(mktemp "$RUNNER_TEMP/coverage-s3cfg.XXXXXX")
     trap 'rm -f "$COVERAGE_S3CFG"' EXIT
@@ -28,5 +29,5 @@ case "$COVERAGE_LAYOUT" in
     export COVERAGE_S3CFG
     sh "$COVERAGE_INDEXER_DIR/scripts/publish_s3.sh"
     ;;
-  *) echo "Unknown coverage layout" >&2; exit 1 ;;
+  *) echo "destination must be pages or s3" >&2; exit 1 ;;
 esac

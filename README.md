@@ -5,7 +5,7 @@
 [![GitLab CI/CD Catalog](https://img.shields.io/badge/GitLab-CI%2FCD%20Catalog-fc6d26?logo=gitlab&logoColor=white)](https://gitlab.com/explore/catalog/aleksandr-kotlyar/coverage-history)
 
 Track line coverage across branches and pipelines on GitHub Pages, GitLab Pages,
-S3 or MinIO. Open the original HTML report from **Coverage**. With LCOV and
+S3 or MinIO. Open the full report from **Coverage**. With LCOV and
 `genhtml`, **Diff** and **Vs master** open line-by-line comparisons.
 
 [GitHub Pages demo](https://aleksandr-kotlyar.github.io/coverage-history/checkout/) ·
@@ -29,29 +29,50 @@ On S3, **Latest report** opens the newest run’s HTML when available.
 | [S3 or MinIO](#s3-with-gitlab-cicd) | [GitLab CI/CD template](ci/s3-publish.gitlab-ci.yml) | Available. Tested with GitLab CI and MinIO. |
 | [S3 or MinIO](#s3) | [GitLab CI/CD component](templates/s3.yml) | [GitLab CI/CD Catalog](https://gitlab.com/explore/catalog/aleksandr-kotlyar/coverage-history) |
 | [S3 or MinIO](#s3-with-github-actions) | [GitHub Action](action.yml) | [GitHub Marketplace](https://github.com/marketplace/actions/coverage-history-for-s3) |
-| [GitHub Pages](#github-pages) | [GitHub Action](actions/pages/action.yml) | [Live workflow](https://github.com/aleksandr-kotlyar/coverage-history/blob/demo/pages/.github/workflows/pages-demo.yml) |
+| [GitHub Pages](#github-pages) | [GitHub Action](action.yml) | [GitHub Marketplace](https://github.com/marketplace/actions/coverage-history-for-s3) |
 
 ## Connect your coverage job
 
-Set `report-file` to the file your coverage tool produces. The indexer detects
-the format and reads line coverage. Add `html-dir` to link the percentage to your
-HTML report. The directory must contain `index.html`. In GitHub Actions these
-settings go under `with`. In GitLab components they go under `inputs`.
+Set `report-file` under `with` in GitHub Actions or `inputs` in GitLab.
+Use a path that exists **in the publishing job**. If tests run in another job,
+transfer the file and any HTML assets as artifacts. The publisher detects the
+format from the contents and reads the branch, default branch, commit and run ID from CI.
+
+| Report | Example `report-file` |
+| --- | --- |
+| LCOV | `build/coverage.info` or `build/lcov.info` |
+| Cobertura XML | `build/coverage.xml` |
+| JaCoCo XML | `build/jacoco.xml` |
+| coverage.py JSON | `build/coverage.json` |
+| gcovr JSON, full or summary | `build/gcovr.json` or `build/gcovr-summary.json` |
+| Istanbul JSON, full or summary | `build/coverage-final.json` or `build/coverage-summary.json` |
+| `llvm-cov export` JSON | `build/llvm.json` |
+| ReportGenerator XML or JSON | `build/Summary.xml` or `build/Summary.json` |
+| Legacy text summary (`lines 75%`) | `build/lines.txt` |
+
+All [sample reports](tests/reports) give you percentages and numeric deltas.
+For a full HTML report and [line-by-line comparisons](#optional-comparisons)
+from one file, use LCOV with Git and `genhtml` in the publishing job.
 
 ```yaml
 report-file: build/coverage.info
+```
+
+For XML, JSON or text, add `html-dir` to make **Coverage** clickable.
+Supply the directory containing `index.html`. This also overrides the generated
+full report for LCOV.
+
+```yaml
+report-file: build/jacoco.xml
 html-dir: build/html
 ```
 
-Supported formats include LCOV, Cobertura and JaCoCo XML, coverage.py JSON,
-gcovr and Istanbul JSON (full or summary), `llvm-cov export` JSON and
-ReportGenerator's `Summary.xml` and `Summary.json`. For example,
-`report-file: build/coverage.xml` alone gives you percentages and numeric
-deltas. Automatic line-by-line comparisons require LCOV.
-
-`app` defaults to the repository name and determines the Pages URL. `name`
-sets the title and defaults to `app`. For CLI jobs use `COVERAGE_REPORT_FILE`, `COVERAGE_HTML_DIR`,
-`COVERAGE_APP` and `COVERAGE_NAME`.
+| Action or component input | CLI or standalone GitLab template | Default |
+| --- | --- | --- |
+| `report-file` | `COVERAGE_REPORT_FILE` | Required for percentages |
+| `html-dir` | `COVERAGE_HTML_DIR` | Generate HTML for LCOV when possible |
+| `app` | `COVERAGE_APP` | Repository name, used in the Pages URL |
+| `name` | `COVERAGE_NAME` | Same as `app` |
 
 For multiple apps on Pages, use `targets` (`COVERAGE_TARGETS`) instead of the
 inputs above. Give each app a unique directory.
@@ -79,7 +100,7 @@ paths relative to the repository root in the LCOV file.
 
 Coverage History runs `git diff` and `genhtml` for each available baseline.
 The first run stores a baseline. Missing commits, tools or baselines leave the
-corresponding delta as text. `html-dir` is optional and supplies the full report.
+corresponding delta as text. Without HTML the percentage stays visible as text too.
 
 In GitHub Actions use `actions/checkout` with `fetch-depth: 0` before publishing.
 Both GitLab components fetch full history. For a standalone GitLab template job
@@ -102,7 +123,10 @@ It takes precedence over both generators.
 
 ## GitHub Actions
 
-Use a Linux runner with Python 3. For [LCOV comparisons](#optional-comparisons),
+Use `destination: pages` for GitHub Pages or `destination: s3` for S3 and MinIO.
+The default is `s3`.
+
+Use a Linux runner with Python 3. For [LCOV reports and comparisons](#optional-comparisons),
 install `genhtml` in the publishing job and check out the measured commit with
 full history. On pull requests the actions use the source branch and head SHA.
 On pushes they use the ref name and push SHA. Reruns keep the same workflow run ID.
@@ -112,7 +136,7 @@ On pushes they use the ref name and push SHA. Reruns keep the same workflow run 
 Choose **GitHub Actions** as the [Pages publishing source](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
 Add this job under `jobs` after a job that uploads the contents of `build/` as the `unit` artifact.
 See the [live workflow](https://github.com/aleksandr-kotlyar/coverage-history/blob/demo/pages/.github/workflows/pages-demo.yml)
-for an example that installs LCOV and generates the full HTML report.
+for an example that installs LCOV and passes a single report file.
 The action uploads a `github-pages` artifact by default. Only `deploy: 'true'` also
 deploys it. For an artifact-only preview, omit the deployment permissions and environment.
 
@@ -130,19 +154,19 @@ publish-pages:
     name: github-pages
     url: ${{ steps.coverage.outputs.page-url }}
   steps:
-    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+    - uses: actions/checkout@v7
       with:
         fetch-depth: 0
         persist-credentials: false
-    - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+    - uses: actions/download-artifact@v8
       with:
         name: unit
         path: build
     - id: coverage
-      uses: aleksandr-kotlyar/coverage-history/actions/pages@v0.3.0
+      uses: aleksandr-kotlyar/coverage-history@v0.3.0
       with:
+        destination: pages
         report-file: build/coverage.info
-        html-dir: build/html
         deploy: 'true'
 ```
 
@@ -162,8 +186,8 @@ untrusted pull requests.
 ```yaml
 - uses: aleksandr-kotlyar/coverage-history@v0.3.0
   with:
+    destination: s3
     report-file: build/coverage.info
-    html-dir: build/html
     bucket: ${{ secrets.COVERAGE_BUCKET }}
     s3cfg: |
       host_base = ${{ secrets.S3_HOST }}
@@ -171,7 +195,6 @@ untrusted pull requests.
       secret_key = ${{ secrets.S3_SECRET_KEY }}
 ```
 
-You can also use `aleksandr-kotlyar/coverage-history/actions/s3@v0.3.0`.
 The dashboard defaults to `coverage/<owner>/<repository>/unit/index.html`. Override
 `prefix` or `project` to choose another path. Both S3 integrations use the same
 [publisher](scripts/publish_s3.sh) and s3cfg format.
@@ -194,12 +217,11 @@ include:
       indexer-project: "90411707"
       coverage-job: unit
       report-file: build/coverage.info
-      html-dir: build/html
 ```
 
 If your pipeline already has a `deploy` stage, omit the `stages` and `stage` lines.
 The job publishes from the default branch. Override `rules` to include other
-trusted branches. For comparisons, use an `image` with Python 3, curl, Git and
+trusted branches. For LCOV reports and comparisons, use an `image` with Python 3, curl, Git and
 `genhtml`, or install LCOV as in the [live pipeline](https://gitlab.com/aleksandr-kotlyar/coverage-history/-/blob/demo/pages/.gitlab-ci.yml).
 
 Use the same `cache-key` for runs you want to compare. [GitLab cache separation](https://docs.gitlab.com/ci/caching/#cache-key-names)
@@ -228,12 +250,11 @@ include:
       image: $COVERAGE_PUBLISH_IMAGE
       coverage-job: unit
       report-file: build/coverage.info
-      html-dir: build/html
 ```
 
 This creates `publish-s3-unit` on the default branch. The stage defaults to `deploy`.
 Each `service` gets its own job and history. Publication errors fail the pipeline.
-For automatic comparisons, include Git and `genhtml` in the job image.
+For LCOV reports and comparisons, include Git and `genhtml` in the job image.
 
 ## S3 with GitLab CI/CD
 
@@ -247,7 +268,7 @@ dashboard and uploads reports before updating links. It never deletes objects.
    variable containing `access_key`, `secret_key` and `host_base` in s3cfg format.
    The publisher needs to list and read run metadata and write objects under the service prefix.
 3. Set `COVERAGE_PUBLISH_IMAGE` to an image with `sh`, `python3`, `s5cmd` and `curl`.
-   Include Git and `genhtml` for line-by-line comparisons.
+   Include Git and `genhtml` for LCOV reports and comparisons.
 
 ```yaml
 include:
@@ -267,7 +288,6 @@ coverage_s3:
     COVERAGE_INDEXER_REF: "v0.3.0"
     COVERAGE_SERVICE: unit
     COVERAGE_REPORT_FILE: build/coverage.info
-    COVERAGE_HTML_DIR: build/html
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 ```
@@ -294,7 +314,7 @@ branches/<branch-key>/index.html                branch history
 branches/<branch-key>/latest/index.html         redirect to the latest report
 branches/<branch-key>/runs/<run-key>/index.html run summary
 branches/<branch-key>/runs/<run-key>/coverage-summary.json
-branches/<branch-key>/runs/<run-key>/html/      original HTML report
+branches/<branch-key>/runs/<run-key>/html/      full HTML report
 manifests/index.json                            service metadata
 manifests/branches/<branch-key>.json            branch metadata
 manifests/runs/<run-key>.json                   source of history
@@ -342,7 +362,7 @@ flowchart TD
 [inputs.py](inputs.py) reads the CI environment and report paths. The indexer selects
 [pages.py](pages.py) or [s3.py](s3.py) from `COVERAGE_LAYOUT`. Both use [line_coverage.py](line_coverage.py)
 for report totals, [history.py](history.py) for numeric deltas, [diff_reports.py](diff_reports.py)
-for HTML comparisons and [render.py](render.py) for the dashboard.
+for HTML reports and comparisons, and [render.py](render.py) for the dashboard.
 
 For a custom CI job, pass `CI_COMMIT_REF_NAME`, `CI_COMMIT_SHA`, `CI_PIPELINE_ID` and
 `CI_PROJECT_URL` for Pages links. `COVERAGE_BRANCH` overrides the ref name.

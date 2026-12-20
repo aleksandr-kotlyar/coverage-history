@@ -2,6 +2,9 @@
 
 ## v0.3.0
 
+- Generate the full HTML report from LCOV with Git and `genhtml` when `html-dir` is omitted.
+- Use one GitHub Action for GitHub Pages (`destination: pages`) and S3 or MinIO
+  (`destination: s3`, the default). The existing `actions/pages` and `actions/s3` paths still work.
 - Publish reports to GitLab Pages with the `pages` component.
   It fetches the indexer at the selected revision and keeps history in the GitLab cache.
 - Rename the GitLab component `coverage-s3` to `s3` and its job to `publish-s3-<service>`.

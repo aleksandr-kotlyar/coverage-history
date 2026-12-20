@@ -1,0 +1,26 @@
+{
+  "summary": {
+    "generatedon": "2026-12-20T17:07:36Z",
+    "parser": "Cobertura",
+    "assemblies": 1,
+    "classes": 1,
+    "files": 1,
+    "coveredlines": 4,
+    "uncoveredlines": 1,
+    "coverablelines": 5,
+    "totallines": 5,
+    "linecoverage": 80,
+    "coveredbranches": 0,
+    "totalbranches": 0,
+    "coveredmethods": 0,
+    "fullcoveredmethods": 0,
+    "totalmethods": 0,
+    "methodcoverage": null,
+    "fullmethodcoverage": null
+ },
+  "coverage": {
+    "assemblies": [
+      { "name": "python", "classes": 1, "coverage": 80, "coveredlines": 4, "coverablelines": 5, "totallines": 5, "branchcoverage": null, "coveredbranches": 0, "totalbranches": 0, "methodcoverage": null, "fullmethodcoverage": null, "coveredmethods": 0, "fullcoveredmethods": 0, "totalmethods": 0, "classesinassembly": [
+        { "name": "shop.py", "coverage": 80, "coveredlines": 4, "coverablelines": 5, "totallines": 5, "branchcoverage": null, "coveredbranches": 0, "totalbranches": 0, "methodcoverage": null, "fullmethodcoverage": null, "coveredmethods": 0, "fullcoveredmethods": 0, "totalmethods": 0 } ] } ]
+  }
+}
