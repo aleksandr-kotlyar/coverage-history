@@ -1,0 +1,32 @@
+/* LCOV uses separate classes for the summary, the legend and the source. */
+:root, body { color-scheme: dark; background: #0e1624; color: #e2e8f0; }
+a:link, a:visited, a:active, td.headerValue { color: #95c7ff; }
+td.ruler, td.tableHead, td.subTableHeader { background: #2a405e; color: #ecf3ff; }
+td.coverFile, td.coverDirectory, td.coverBar, td.owner_coverBar, td.coverFn,
+td.coverFnAlias, td.ownerName, td.overallOwner, td.headerCovTableHead,
+td.headerCovTableEntry, td.coverNumDflt, td.ownerTla, td.testName, td.testNum,
+td.testPer, td.testDescription, pre.sourceHeading, span.lineNum, span.lineNumWithDelete {
+  background-color: #1b2a40;
+  color: #cad9ed;
+}
+td.coverBarOutline { background: #60718b; }
+:root td[class$="Hi"], td.headerValueLegH, span.coverLegendCovHi { background: #174535; color: #a7f3c9; }
+:root td[class$="Med"], td.headerValueLegM, span.coverLegendCovMed { background: #554019; color: #ffe198; }
+:root td[class$="Lo"], td.headerValueLegL, span.coverLegendCovLo { background: #612837; color: #ffbdc7; }
+
+/* Source and diff categories, including gained and lost coverage. */
+span.lineCov, span.coverLegendCov, :root [class$="CBC"], :root [class$="GNC"], :root [class$="GIC"] {
+  background-color: #163d34;
+  color: #cef4e0;
+}
+span.lineNoCov, span.coverLegendNoCov, :root [class$="UBC"], :root [class$="UNC"], :root [class$="UIC"] {
+  background-color: #532533;
+  color: #ffdee3;
+}
+:root [class$="GBC"] { background-color: #115446; color: #c0ffdd; }
+:root [class$="LBC"] { background-color: #822c3e; color: #fff1f3; }
+:root [class$="ECB"], :root [class$="EUB"], :root [class$="ECC"], :root [class$="EUC"], :root [class$="DCB"], :root [class$="DUB"] {
+  background-color: #283143;
+  color: #bdc9da;
+}
+a[class*="tlaBg"]:any-link { color: inherit; }

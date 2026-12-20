@@ -1,0 +1,31 @@
+/* JaCoCo and Istanbul both use Google Code Prettify for source views. */
+:root {
+  color-scheme: dark;
+  background: #0e1624;
+  color: #e2e8f0;
+}
+body { color: inherit; background: inherit; }
+a, a:visited, div.path a:link, div.path a:visited { color: #92c5fa; }
+.breadcrumb, table.coverage thead, .fraction, .cover-empty, span.cline-neutral {
+  background-color: #202e42;
+  color: #c6d3e6;
+}
+.breadcrumb, .footer, table.coverage td, pre.source, pre.source li,
+.coverage-summary tbody, .coverage-summary td, .coverage-summary th { border-color: #36455a !important; }
+table.coverage tbody tr:hover, .coverage-summary tbody tr:hover { background: #25364b !important; }
+.footer, .footer a, .quiet, .quiet a, .coverage-summary td.empty { color: #a4b5cb; }
+.quiet a { opacity: 1; }
+pre.source span.fc, pre.source span.bfc:hover, td.high, .cline-yes, .cstat-yes { background-color: #174535; }
+pre.source span.nc, pre.source span.bnc:hover, td.low, .cline-no, .cstat-no, .fstat-no { background-color: #612837; }
+pre.source span.pc, pre.source span.bpc:hover, td.medium { background-color: #554019; }
+.cbranch-no { background-color: #805711 !important; color: #fff3cc; }
+pre:is(.source,.prettyprint) .pln, pre:is(.source,.prettyprint) .pun, pre:is(.source,.prettyprint) .opn, pre:is(.source,.prettyprint) .clo { color: #e2e8f0; }
+pre:is(.source,.prettyprint) .kwd, pre:is(.source,.prettyprint) .tag { color: #ffabb7; }
+pre:is(.source,.prettyprint) .str, pre:is(.source,.prettyprint) .atv { color: #a6e3bc; }
+pre:is(.source,.prettyprint) .com { color: #adbed1 !important; }
+pre:is(.source,.prettyprint) .typ, pre:is(.source,.prettyprint) .dec, pre:is(.source,.prettyprint) .atn { color: #dbbafa; }
+pre:is(.source,.prettyprint) .lit { color: #9ed5ff; }
+.coverage-summary tr { border-color: #36455a; }
+.coverage-summary .sorter { filter: brightness(0) invert(0.8); }
+.status-line.medium, .medium .cover-fill { background-color: #d3a344; }
+.medium .chart { border-color: #d3a344; }

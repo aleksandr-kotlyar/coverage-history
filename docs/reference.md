@@ -26,6 +26,19 @@ GitLab uses the source branch name and the pipeline commit.
 For Pages, use a distinct `cache-key` for each dashboard. Keep it stable
 across runs. The cache includes reports, manifests and comparison inputs.
 
+## Light and dark themes
+
+The dashboard follows your system theme until you select **Light** or
+**Dark**. Your browser remembers the choice for this site.
+
+Coverage History detects the HTML generator independently of `report-file`.
+It switches gcovr's GitHub themes and uses the built-in dark styles in
+coverage.py, LLVM and ReportGenerator when available. It supplies dark
+palettes for LCOV `genhtml` reports and diffs, JaCoCo and Istanbul.
+Unrecognized HTML keeps its original styles.
+
+Pages applies themes to cached runs too. S3 applies them to new uploads.
+
 ## Multiple apps
 
 For multiple apps on Pages, pass this JSON array as the string `targets`
@@ -211,7 +224,7 @@ the S3 dashboard in a temporary directory without credentials or a bucket.
   mkdir -p build/coverage_html_unit .coverage-state/manifests
 
   run() {
-    echo "<h1>$2 · $3% line coverage</h1>" > build/coverage_html_unit/index.html
+    echo "<body><h1>$2 · $3% line coverage</h1></body>" > build/coverage_html_unit/index.html
     echo "<coverage lines-valid='100' lines-covered='$3'/>" > build/coverage.xml
     CI_PIPELINE_ID="$1" COVERAGE_BRANCH="$2" CI_COMMIT_SHORT_SHA="$4" \
       python3 "$indexer"

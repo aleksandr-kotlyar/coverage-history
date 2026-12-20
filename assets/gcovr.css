@@ -1,0 +1,28 @@
+/* Primer includes both themes, but gcovr emits only one Pygments palette. */
+:root[data-coverage-theme="dark"] {
+  --color-fg-muted: #a4b3c5;
+  --color-accent-fg: #91c6ff;
+  --low_color_fg: #ff9eaa;
+  --medium_color_fg: #ffd471;
+  --uncovered_color: #50222d;
+  --keyword: #ffadb5;
+  --name: #dbbafa;
+  --string: #b6ebc6;
+  --number: #a5d6ff;
+  --comment: #b1c1d4;
+}
+:root.theme-dark-green { --high_color_fg: #8ee4ac; }
+:root[data-coverage-theme="light"] {
+  --keyword: #8e1743;
+  --name: #56339b;
+  --string: #14552b;
+  --number: #094d85;
+  --comment: #495665;
+}
+td.linenos .normal { color: var(--color-fg-muted); background-color: transparent; }
+td.src span { color: var(--color-fg-default); }
+td.src :is(.k,.kc,.kd,.kn,.kp,.kr,.kt,.ow) { color: var(--keyword); }
+td.src :is(.nf,.nc,.nn,.nb,.ne,.nd) { color: var(--name); }
+td.src :is(.s,.s1,.s2,.sc,.sa,.sd,.se,.si,.sh,.sr,.ss,.sx) { color: var(--string); }
+td.src :is(.m,.mi,.mf,.mh,.mo,.mb,.il,.cp) { color: var(--number); }
+td.src :is(.c,.c1,.ch,.cm,.cpf,.cs) { color: var(--comment); }
