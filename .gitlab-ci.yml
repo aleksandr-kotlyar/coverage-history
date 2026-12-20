@@ -20,12 +20,14 @@ checkout-demo:
   variables:
     GIT_DEPTH: "0"
     COVERAGE_REQUIRE_REPORT: "true"
-    COVERAGE_TARGETS: '[{"app":"checkout","name":"Checkout","job_name":"unit","diff_cover_file":"build/coverage.xml"}]'
+    COVERAGE_TARGETS: '[{"app":"checkout","name":"Checkout","job_name":"unit","diff_dir":"build/comparisons"}]'
   cache:
     key: checkout-pages-demo
-    paths: [.pages-cache/]
+    paths: [.pages-cache/, .lcov/]
   resource_group: coverage-pages
   script:
+    - apt-get update -qq
+    - apt-get install -y --no-install-recommends libcapture-tiny-perl libdatetime-perl libjson-perl libperlio-gzip-perl libtimedate-perl
     - sh demo/coverage.sh
     - export COVERAGE_BRANCH="$(cat demo/branch)"
     - python3 indexer.py
