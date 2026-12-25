@@ -68,6 +68,17 @@ class ReportLinksTest(unittest.TestCase):
         self.assertIn("/diff/2/", topic)
         self.assertIn(">-15.00%</td>", topic)
 
+        report = self.diffs / "4/index.html"
+        report.parent.mkdir()
+        report.write_text("against 4")
+        self.publish(layout, 5, "topic", 80)
+        summary = (site / "index.html").read_text()
+        topic = next(row for row in summary.split("</tr>") if ">topic</a>" in row)
+        links = re.findall(r'href="([^"]+/diff/(\d+)/index.html)"', topic)
+        self.assertEqual([base for _, base in links], ["4"])
+        self.assertIn(">-15.00%</a>", topic)
+        self.assertEqual((site / links[0][0]).read_text(), "against 4")
+
     def test_s3_reports(self):
         self.compare("s3")
 
