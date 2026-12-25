@@ -85,8 +85,10 @@ class FakeS3:
                         "payload": payload,
                     }
                 )
-                parts = url.path.lstrip("/").split("/", 1)
-                key = parts[1] if len(parts) > 1 else ""
+                if self.headers["Host"].startswith(f"{T.BUCKET}."):
+                    bucket, key = T.BUCKET, url.path.lstrip("/")
+                else:
+                    bucket, _, key = url.path.lstrip("/").partition("/")
                 if "list-type" in query:
                     if fake.fail_listing:
                         return self.reply(403, XML_ERROR.format(code="AccessDenied", message="denied").encode("utf-8"))
@@ -98,7 +100,7 @@ class FakeS3:
                     )
                     body = xml_response(
                         "ListBucketResult",
-                        f"<Name>{parts[0]}</Name><Prefix>{prefix}</Prefix><KeyCount>{len(keys)}</KeyCount>"
+                        f"<Name>{bucket}</Name><Prefix>{prefix}</Prefix><KeyCount>{len(keys)}</KeyCount>"
                         f"<MaxKeys>1000</MaxKeys><IsTruncated>false</IsTruncated>{contents}",
                     )
                     return self.reply(200, body)
@@ -170,9 +172,13 @@ def request_is_signed_with(request, secret, region):
 
 
 class PublishWithRealS5cmd(unittest.TestCase):
-    def setUp(self):
+    @classmethod
+    def setUpClass(cls):
         if not shutil.which("s5cmd"):
-            self.skipTest("s5cmd is not installed")
+            raise unittest.SkipTest("s5cmd is not installed")
+        cls.cli_help = subprocess.run(["s5cmd", "--help"], capture_output=True, text=True, check=True).stdout
+
+    def setUp(self):
         self.base = Path(tempfile.mkdtemp(prefix="coverage-indexer-s5cmd-"))
         self.addCleanup(shutil.rmtree, self.base, ignore_errors=True)
         self.fake = FakeS3()
@@ -197,8 +203,9 @@ class PublishWithRealS5cmd(unittest.TestCase):
             "COVERAGE_INDEXER_DIR": str(REPO_ROOT),
             "COVERAGE_S3CFG": str(self.s3cfg),
             "COVERAGE_TARGETS": json.dumps([T.S3_TARGET]),
-            **overrides,
         }
+        env.pop("S3_ADDRESSING_STYLE", None)
+        env.update(overrides)
         return subprocess.run(["sh", str(SCRIPT)], cwd=workspace, env=env, capture_output=True, text=True, check=False)
 
     def test_diff_script_gets_the_selected_objects_without_storage_credentials(self):
@@ -244,11 +251,33 @@ cat "$COVERAGE_BASE_FILE" "$COVERAGE_CURRENT_FILE" >> "$COVERAGE_DIFF_DIR/index.
         1. Read `s5cmd --help`.
         Expected result: --endpoint-url is defined, a path style flag is not.
         """
-        help_text = subprocess.run(["s5cmd", "--help"], capture_output=True, text=True, check=True).stdout
-
-        self.assertIn("--endpoint-url value", help_text)
-        self.assertIsNone(re.search(r"path-style", help_text))
+        self.assertIn("--endpoint-url value", self.cli_help)
+        self.assertIsNone(re.search(r"path-style", self.cli_help))
         self.assertNotIn("path-style", SCRIPT.read_text(encoding="utf-8"))
+
+    def test_virtual_hosted_style_lists_uploads_and_reads_history(self):
+        """A virtual-hosted endpoint gets the bucket in Host and only the key in the path."""
+        if "S3_ADDRESSING_STYLE" not in self.cli_help:
+            self.skipTest("s5cmd does not support S3_ADDRESSING_STYLE")
+
+        # Use the fake server as the HTTP proxy so the client never needs to resolve a bucket subdomain.
+        host = "storage.invalid"
+        self.s3cfg.write_text(
+            S3CFG.format(access=ACCESS_KEY, secret=SECRET_KEY, host=host, region=T.REGION), encoding="utf-8"
+        )
+        for pipeline in ("100", "101"):
+            result = self.publish(
+                pipeline, pipeline, S3_ADDRESSING_STYLE="virtual",
+                HTTP_PROXY=f"http://{self.fake.host}", NO_PROXY="", no_proxy="",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+        for request in self.fake.requests:
+            self.assertEqual(request["headers"]["Host"], f"{T.BUCKET}.{host}")
+            self.assertNotIn(T.BUCKET, request["path"])
+        self.assertIn(f"{T.SERVICE_ROOT}/index.html", self.fake.uploaded_keys())
+        manifest = json.loads(self.fake.object(f"{T.SERVICE_ROOT}/manifests/branches/{T.BRANCH_KEY}.json"))
+        self.assertEqual([run["pipeline_id"] for run in manifest["runs"]], ["101", "100"])
 
     def test_first_run_of_a_service_uploads_the_whole_plan(self):
         """The first run sees an empty prefix, skips the download and uploads the plan.
