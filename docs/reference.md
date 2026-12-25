@@ -131,6 +131,29 @@ Keep credentials restricted to trusted jobs and leave CI debug tracing off.
 Serve `coverage/<CI_PROJECT_NAME>/unit/index.html` through your storage's HTTP endpoint
 or a static web server. The publisher leaves bucket access settings unchanged.
 
+## Virtual-hosted addressing
+
+Some S3 providers require `bucket.storage.example.com/key` and reject
+`storage.example.com/bucket/key` with `VirtualHostDomainRequired`.
+Keep `host_base = storage.example.com` in the S3 config. The client adds
+the bucket name from the job.
+
+The [upstream s5cmd v2.3.0](https://github.com/peak/s5cmd/tree/v2.3.0)
+in the GitHub example uses path-style requests for custom endpoints.
+For virtual-hosted addressing, install a build that lists
+`S3_ADDRESSING_STYLE` in `s5cmd --help` on the runner or in the job image.
+One tested option is the [terryrankine v2.4.2 fork](https://github.com/terryrankine/s5cmd/releases/tag/v2.4.2).
+
+Set `S3_ADDRESSING_STYLE: virtual` in the GitHub Action step's `env` or
+in the GitLab publishing job's `variables`. The GitLab example below
+uses the default service name `unit`.
+
+```yaml
+publish-s3-unit:
+  variables:
+    S3_ADDRESSING_STYLE: virtual
+```
+
 ## Storage and retention
 
 For GitHub the default project path is `<owner>/<repository>`. Set
@@ -265,6 +288,8 @@ docker run --rm -v "$PWD:/work" \
 Run the [test suite](../tests/) with Python 3 and Git. The
 [integration tests](../tests/check_publish_with_s5cmd.py) use a real
 `s5cmd` on `PATH` and a local test server. Neither suite needs a bucket.
+The [virtual-hosted addressing](#virtual-hosted-addressing) test skips
+clients that do not advertise `S3_ADDRESSING_STYLE`.
 
 ```bash
 python3 -m unittest discover -s tests

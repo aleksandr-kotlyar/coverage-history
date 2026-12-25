@@ -140,6 +140,8 @@ the default branch. [Demo workflow][gh-workflow]
 Create four [GitHub secrets][gh-secrets] matching the names below.
 Use a hostname without a scheme for `S3_HOST`. The storage account needs
 to list and read prior runs and write reports under the service prefix.
+If your provider requires the bucket name in the hostname, see
+[virtual-hosted addressing](docs/reference.md#virtual-hosted-addressing).
 
 ```yaml
 publish-s3:
@@ -249,6 +251,7 @@ Serve `coverage/<CI_PROJECT_NAME>/unit/index.html` from the bucket.
 The job serializes writes per service within the project.
 Choose a unique project path if repositories share a name and a bucket.
 
+[Virtual-hosted addressing](docs/reference.md#virtual-hosted-addressing) ·
 [Storage and retention][storage] · [Standalone GitLab template][template]
 
 ## Contribute
