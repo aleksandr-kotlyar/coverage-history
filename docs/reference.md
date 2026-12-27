@@ -96,26 +96,24 @@ Prebuilt comparisons take precedence over a script or automatic diff.
 ## Standalone GitLab template
 
 Use the [template](../ci/s3-publish.gitlab-ci.yml) if you need to extend
-a GitLab job directly. Set up the [S3 credentials and image](../README.md#s3)
-and allow the consuming project's [job token](https://docs.gitlab.com/ci/jobs/ci_job_token/)
-to read the indexer. Keep the two Git refs in sync.
+a GitLab job directly. Set up the [S3 credentials](../README.md#s3).
+Set the project CI/CD variable `COVERAGE_HISTORY_SHA` to the full commit SHA
+of a published image so the template and image use the same revision.
 
 ```yaml
 include:
   - project: aleksandr-kotlyar/coverage-history
     file: /ci/s3-publish.gitlab-ci.yml
-    ref: "v0.4.0"
+    ref: $COVERAGE_HISTORY_SHA
 
 coverage_s3:
   extends: .coverage_publish_s3
   stage: deploy
-  image: $COVERAGE_PUBLISH_IMAGE
+  image: registry.gitlab.com/aleksandr-kotlyar/coverage-history:$COVERAGE_HISTORY_SHA
   needs: [{ job: unit, artifacts: true }]
   variables:
     GIT_STRATEGY: fetch
     GIT_DEPTH: "0"
-    COVERAGE_INDEXER_PROJECT: "90411707"
-    COVERAGE_INDEXER_REF: "v0.4.0"
     COVERAGE_SERVICE: unit
     COVERAGE_REPORT_FILE: build/coverage.info
   rules:
@@ -141,8 +139,9 @@ the bucket name from the job.
 The [upstream s5cmd v2.3.0](https://github.com/peak/s5cmd/tree/v2.3.0)
 in the GitHub example uses path-style requests for custom endpoints.
 For virtual-hosted addressing, install a build that lists
-`S3_ADDRESSING_STYLE` in `s5cmd --help` on the runner or in the job image.
-One tested option is the [terryrankine v2.4.2 fork](https://github.com/terryrankine/s5cmd/releases/tag/v2.4.2).
+`S3_ADDRESSING_STYLE` in `s5cmd --help`. The GitLab image already includes
+the [terryrankine v2.4.2 fork](https://github.com/terryrankine/s5cmd/releases/tag/v2.4.2)
+with this option.
 
 Set `S3_ADDRESSING_STYLE: virtual` in the GitHub Action step's `env` or
 in the GitLab publishing job's `variables`. The GitLab example below
@@ -281,10 +280,18 @@ pipeline finishes later. Pipeline IDs appear as text in this local demo.
 
 ## Docker and tests
 
-The [Docker image](../Dockerfile) includes both layouts. It omits Git
-and `genhtml`. Build it from the repository root
-or use the [GitLab image build job](../.gitlab-ci-cov.yaml).
-Run it from the directory containing the artifacts. The default Pages
+The [GitLab pipeline](../.gitlab-ci-cov.yaml) builds one [image](../Dockerfile)
+for Pages and S3 on Linux amd64 and arm64. It publishes the full commit SHA
+as the image tag on `master`, `release/*` branches and version tags, then
+tests the image before publishing the components to the catalog.
+
+To use a mirror, set the component's `image` input to the full mirrored image
+reference, including the matching tag. Custom images should derive from this
+image and preserve `coverage-pages-indexer` on `PATH` and the S3 publisher
+at `$COVERAGE_INDEXER_DIR/scripts/publish_s3.sh`.
+
+For local use, build from the repository root and run from the directory
+containing the artifacts. The default Pages
 layout writes `public/` and `.pages-cache/` in that directory.
 
 ```bash

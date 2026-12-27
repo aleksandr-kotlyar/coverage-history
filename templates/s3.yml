@@ -16,10 +16,9 @@ spec:
     diff-script:
       description: Trusted executable to generate HTML comparisons instead of automatic genhtml.
       default: ''
-    indexer-project:
-      description: Numeric project ID or URL-encoded path of the project hosting this component.
     image:
-      description: Job image with sh, curl, python3 and s5cmd. Add git and genhtml for LCOV reports and comparisons.
+      description: Override the bundled Coverage History image with a compatible mirror or derivative.
+      default: registry.gitlab.com/aleksandr-kotlyar/coverage-history:$COVERAGE_HISTORY_SHA
     coverage-job:
       description: Job producing coverage data and optional HTML.
     service:
@@ -55,8 +54,7 @@ include:
   variables:
     GIT_STRATEGY: fetch
     GIT_DEPTH: "0"
-    COVERAGE_INDEXER_PROJECT: $[[ inputs.indexer-project ]]
-    COVERAGE_INDEXER_REF: $[[ component.sha ]]
+    COVERAGE_HISTORY_SHA: $[[ component.sha ]]
     COVERAGE_SERVICE: $[[ inputs.service ]]
     COVERAGE_S3_PREFIX: $[[ inputs.prefix ]]
     COVERAGE_REPORT_FILE: $[[ inputs.report-file ]]

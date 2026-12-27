@@ -24,7 +24,8 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SCRIPT = REPO_ROOT / "scripts" / "publish_s3.sh"
+INDEXER_DIR = Path(os.environ.get("COVERAGE_INDEXER_DIR", REPO_ROOT))
+SCRIPT = INDEXER_DIR / "scripts" / "publish_s3.sh"
 # The s3cfg of the check: a secret with "=", the endpoint of the fake storage, the region.
 S3CFG = "access_key = {access}\nsecret_key = {secret}\nhost_base = {host}\nuse_https = False\nbucket_location = {region}\n"
 ACCESS_KEY = "TESTKEY123"
@@ -201,7 +202,7 @@ class PublishWithRealS5cmd(unittest.TestCase):
             "COVERAGE_LAYOUT": "s3",
             "COVERAGE_SERVICE": "dsp",
             "COVERAGE_S3_PREFIX": "coverage",
-            "COVERAGE_INDEXER_DIR": str(REPO_ROOT),
+            "COVERAGE_INDEXER_DIR": str(INDEXER_DIR),
             "COVERAGE_S3CFG": str(self.s3cfg),
             "COVERAGE_TARGETS": json.dumps([T.S3_TARGET]),
         }

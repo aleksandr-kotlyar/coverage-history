@@ -1,32 +1,30 @@
-# Build and push container image on GitLab.com using Docker-in-Docker.
-# Include from main .gitlab-ci.yml when needed:
-# include:
-#   - local: .gitlab-ci-cov.yaml
-
-stages:
-  - build
-
+# The component SHA resolves to the same image for branches, tags and pinned commits.
 build_container_image:
   stage: build
-  image: docker:24.0.9
-  services:
-    - name: docker:24.0.9-dind
-      command: ["--tls=false"]
+  image:
+    name: moby/buildkit:rootless
+    entrypoint: [""]
   variables:
-    DOCKER_HOST: tcp://docker:2375
-    DOCKER_TLS_CERTDIR: ""
-    DOCKER_DRIVER: overlay2
-    IMAGE_REPO: $CI_REGISTRY_IMAGE
+    BUILDKITD_FLAGS: --oci-worker-no-process-sandbox
   before_script:
-    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
-  script:
-    - export IMAGE_TAG="${CI_COMMIT_REF_SLUG}-${CI_COMMIT_SHORT_SHA}"
-    - docker build -f Dockerfile -t "$IMAGE_REPO:$IMAGE_TAG" .
-    - docker push "$IMAGE_REPO:$IMAGE_TAG"
+    - mkdir -p ~/.docker
     - |
-      if [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ]; then
-        docker tag "$IMAGE_REPO:$IMAGE_TAG" "$IMAGE_REPO:latest"
-        docker push "$IMAGE_REPO:latest"
-      fi
-  rules:
-    - if: $CI_COMMIT_TAG
+      printf '{"auths":{"%s":{"auth":"%s"}}}' "$CI_REGISTRY" \
+        "$(printf '%s:%s' "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" | base64 | tr -d '\n')" > ~/.docker/config.json
+  script:
+    - |
+      buildctl-daemonless.sh build \
+        --frontend dockerfile.v0 --local context=. --local dockerfile=. \
+        --opt platform=linux/amd64,linux/arm64 \
+        --output "type=image,name=$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA,push=true"
+
+verify_container_image:
+  stage: verify
+  image: $CI_REGISTRY_IMAGE:$CI_COMMIT_SHA
+  script:
+    - git --version
+    - genhtml --version
+    - s5cmd --help | grep S3_ADDRESSING_STYLE
+    - COVERAGE_LAYOUT=pages COVERAGE_APP=smoke COVERAGE_REPORT_FILE=tests/reports/coverage.xml coverage-pages-indexer
+    - test -s public/smoke/index.html
+    - python3 tests/check_publish_with_s5cmd.py

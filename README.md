@@ -81,8 +81,8 @@ default branch. For branch comparisons, also publish the trusted branches
 you want to track. Keep secrets away from untrusted code and restrict
 access to reports that contain source code.
 
-The examples use [v0.4.0 on GitHub][gh-release] and
-[v0.4.0 on GitLab][gl-release].
+The GitHub examples use [v0.4.0][gh-release]. The GitLab examples use
+`master`. For reproducible builds, pin a commit with a published image.
 
 ## GitHub Action
 
@@ -188,31 +188,27 @@ Add the component to `.gitlab-ci.yml`. If you already define stages, append
 `coverage-history` to your list or select an existing stage. Both components
 default to `deploy`.
 
-The [GitLab mirror][gl-project] has project ID `90411707`. The job token
-needs [read access][gl-token] to fetch the indexer at the component's
-revision. For self-managed GitLab, mirror the repository on your instance
-and replace the project path and ID.
+Both components use the same [GitLab image][gl-image] tagged with the
+component commit SHA. It includes the publisher, Git, LCOV and `s5cmd`.
+When upgrading from v0.4.0, remove `indexer-project`, any LCOV installation
+step and the old `image` override. For self-managed GitLab, mirror the
+[repository][gl-project] and adjust the component path. Use the optional
+`image` input if your runners need a [local image mirror][docker].
 
 ### pages
 
 The [pages component](templates/pages.yml) creates `publish-pages`.
-It publishes the site to GitLab Pages and caches the history. Omit the
-`publish-pages` override below for XML, JSON or text reports.
+It publishes the site to GitLab Pages and caches the history.
 
 ```yaml
 stages: [test, coverage-history]
 
 include:
-  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/pages@v0.4.0
+  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/pages@master
     inputs:
       stage: coverage-history
-      indexer-project: "90411707"
       coverage-job: unit
       report-file: build/coverage.info
-
-publish-pages:
-  before_script:
-    - apt-get update -qq && apt-get install -y lcov
 ```
 
 Find the site under **Deploy > Pages**. [Cache separation][gl-cache]
@@ -228,9 +224,7 @@ Set these GitLab CI/CD variables. Use the **File** type for `COVERAGE_S3CFG`.
 | --- | --- |
 | `COVERAGE_BUCKET` | Destination bucket |
 | `COVERAGE_S3CFG` | File with `host_base`, `access_key` and `secret_key` |
-| `COVERAGE_PUBLISH_IMAGE` | Image with `sh`, `curl`, Python 3 and `s5cmd` |
 
-Include Git and `genhtml` in that image for LCOV source views and diffs.
 Use a hostname without a scheme and credentials that can list, read and
 write under the service prefix. Disable CI debug tracing for this job.
 
@@ -238,13 +232,11 @@ write under the service prefix. Disable CI debug tracing for this job.
 stages: [test, coverage-history]
 
 include:
-  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/s3@v0.4.0
+  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/s3@master
     inputs:
       stage: coverage-history
-      indexer-project: "90411707"
       coverage-job: unit
       report-file: build/coverage.info
-      image: $COVERAGE_PUBLISH_IMAGE
 ```
 
 Serve `coverage/<CI_PROJECT_NAME>/unit/index.html` from the bucket.
@@ -276,14 +268,13 @@ contact [Aleksandr Kotlyar](https://github.com/aleksandr-kotlyar).
 [apps]: docs/reference.md#multiple-apps
 [diffs]: docs/reference.md#comparisons
 [gh-release]: https://github.com/aleksandr-kotlyar/coverage-history/releases/tag/v0.4.0
-[gl-release]: https://gitlab.com/aleksandr-kotlyar/coverage-history/-/releases/v0.4.0
 [pages-source]: https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages
 [gh-cache]: https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache
 [gh-workflow]: https://github.com/aleksandr-kotlyar/coverage-history/blob/demo/pages/.github/workflows/pages-demo.yml
 [gh-secrets]: https://docs.github.com/en/actions/reference/security/secure-use
 [gl-context]: https://docs.gitlab.com/ci/components/#use-component-context-in-components
 [gl-project]: https://gitlab.com/aleksandr-kotlyar/coverage-history
-[gl-token]: https://docs.gitlab.com/ci/jobs/ci_job_token/
+[gl-image]: https://gitlab.com/aleksandr-kotlyar/coverage-history/container_registry
 [gl-cache]: https://docs.gitlab.com/ci/caching/#cache-key-names
 [gl-workflow]: https://gitlab.com/aleksandr-kotlyar/coverage-history/-/blob/demo/pages/.gitlab-ci.yml
 [storage]: docs/reference.md#storage-and-retention
@@ -291,3 +282,4 @@ contact [Aleksandr Kotlyar](https://github.com/aleksandr-kotlyar).
 [tests]: docs/reference.md#docker-and-tests
 [issues]: https://github.com/aleksandr-kotlyar/coverage-history/issues
 [architecture]: docs/reference.md#how-it-works
+[docker]: docs/reference.md#docker-and-tests

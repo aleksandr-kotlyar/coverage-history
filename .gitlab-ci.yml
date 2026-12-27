@@ -1,4 +1,7 @@
-stages: [test, release]
+include:
+  - local: /.gitlab-ci-cov.yaml
+
+stages: [test, build, verify, release]
 
 workflow:
   rules:

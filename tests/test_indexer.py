@@ -124,25 +124,6 @@ case "$command_name" in
 esac
 """.replace("__FOREIGN_URL__", FOREIGN_URL)
 
-CURL_STUB = """\
-#!/bin/sh
-# Test double for curl: logs every call, writes a canned file, or fails like a connection
-# error whose message names the host.
-echo "$*" >> "$CURL_STUB_LOG"
-if [ -n "${CURL_STUB_FAIL:-}" ]; then
-  echo "curl: (7) Failed to connect to $CURL_STUB_HOST port 443 after 10 ms: Could not connect to server" >&2
-  exit 7
-fi
-previous=""
-for argument in "$@"; do
-  if [ "$previous" = "-o" ]; then
-    printf 'downloaded by the test double of curl\\n' > "$argument"
-  fi
-  previous="$argument"
-done
-"""
-
-
 def clean_env():
     return {k: v for k, v in os.environ.items() if not k.startswith("CI_") and not k.startswith("COVERAGE_")}
 
@@ -1354,126 +1335,45 @@ class PublishScriptTest(WorkspaceTestCase):
         self.assertEqual(self.upload_calls()[-1], f"{self.S5CMD_FLAGS} cp --sp public/branches/{BRANCH_KEY}/latest/ s3://{BUCKET}/coverage/perf/dsp/branches/{BRANCH_KEY}/latest/")
 
 
-def template_script_block():
-    """The shell block of the first script step of the template, as the runner gets it."""
-    lines = TEMPLATE.read_text(encoding="utf-8").splitlines()
-    start = next(i for i, line in enumerate(lines) if line.strip() == "- |")
-    block = []
-    for line in lines[start + 1:]:
-        if line.strip() and not line.startswith("      "):
-            break
-        block.append(line[6:])
-    return "\n".join(block) + "\n"
+class ComponentImageTest(WorkspaceTestCase):
+    def test_components_default_to_the_matching_image_and_allow_overrides(self):
+        for name in ("pages", "s3"):
+            template = (REPO_ROOT / "templates" / f"{name}.yml").read_text()
+            with self.subTest(component=name):
+                self.assertIn("component: [sha]", template)
+                self.assertIn("default: registry.gitlab.com/aleksandr-kotlyar/coverage-history:$COVERAGE_HISTORY_SHA", template)
+                self.assertIn("COVERAGE_HISTORY_SHA: $[[ component.sha ]]", template)
+                self.assertIn("image: $[[ inputs.image ]]", template)
 
+    def test_publishers_do_not_download_code_or_require_api_credentials(self):
+        for path in (TEMPLATE, REPO_ROOT / "templates/pages.yml", REPO_ROOT / "templates/s3.yml"):
+            for value in ("indexer-project", "COVERAGE_INDEXER_REF", "CI_JOB_TOKEN", "CI_API_V4_URL", "curl"):
+                self.assertNotIn(value, path.read_text(), path)
 
-class TemplateScriptTest(unittest.TestCase):
-    API = f"https://gitlab.{LEAK}.example/api/v4"
-    PROJECT = f"{LEAK}-group%2Fcoverage-indexer"
-
-    def setUp(self):
-        self.base = Path(tempfile.mkdtemp(prefix="coverage-indexer-template-"))
-        self.addCleanup(shutil.rmtree, self.base, ignore_errors=True)
-        self.indexer_dir = self.base / "indexer"
-        bin_dir = self.base / "bin"
-        bin_dir.mkdir()
-        (bin_dir / "curl").write_text(CURL_STUB, encoding="utf-8")
-        (bin_dir / "curl").chmod(0o755)
-        self.log = self.base / "curl.log"
-        self.script = template_script_block()
-
-    def run_block(self, **overrides):
-        env = {
-            **clean_env(),
-            "PATH": f"{self.base / 'bin'}{os.pathsep}{os.environ['PATH']}",
-            "CI_JOB_TOKEN": f"token-{LEAK}",
-            "CI_API_V4_URL": self.API,
-            "COVERAGE_INDEXER_PROJECT": self.PROJECT,
-            "COVERAGE_INDEXER_REF": "v-test",
-            "COVERAGE_BUCKET": BUCKET,
-            "COVERAGE_INDEXER_DIR": str(self.indexer_dir),
-            "CURL_STUB_LOG": str(self.log),
-            "CURL_STUB_HOST": f"gitlab.{LEAK}.example",
-        }
-        env.update(overrides)
-        return subprocess.run(["sh", "-c", self.script], cwd=self.base, env=env, capture_output=True, text=True, check=False)
-
-    def test_downloads_sources_and_assets_without_naming_the_request(self):
-        """The download step fetches the Python modules, publisher and dashboard assets from one ref.
-
-        Steps
-        1. Run the shell block of the template with the test double of curl.
-        Expected result: exit code 0, all files are in place, curl got the API URL and the
-        token, the output of the job has no marker.
-        """
-        result = self.run_block()
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        files = [
-            "indexer.py", "inputs.py", "s3.py", "history.py", "render.py", "line_coverage.py", "diff_reports.py",
-            "scripts/publish_s3.sh", "assets/table-sort.js", "assets/style.css", "assets/s3.css",
-            "assets/theme.js", "assets/report.css", "assets/genhtml.css", "assets/gcovr.css",
-        ]
-        calls = read_lines(self.log)
-        self.assertEqual(len(calls), len(files))
-        for path, call in zip(files, calls):
-            self.assertTrue((self.indexer_dir / path).is_file(), path)
-            encoded = path.replace("/", "%2F")
-            self.assertIn(f"{self.API}/projects/{self.PROJECT}/repository/files/{encoded}/raw?ref=v-test", call)
-            self.assertIn(f"JOB-TOKEN: token-{LEAK}", call)
-        self.assertNotIn(LEAK, result.stdout)
-        self.assertNotIn(LEAK, result.stderr)
-
-    def test_s3_runs_with_only_the_files_downloaded_by_the_template(self):
-        """The S3 job can generate an upload plan without the Pages module.
-
-        Steps
-        1. Replace the files created by the curl stub with their repository contents.
-        2. Run the downloaded indexer on a synthetic report.
-        Expected result: the job creates a plan without importing code from the checkout.
-        """
-        download = self.run_block()
-        self.assertEqual(download.returncode, 0, download.stderr)
-        for path in self.indexer_dir.rglob("*"):
-            if path.is_file():
-                shutil.copyfile(REPO_ROOT / path.relative_to(self.indexer_dir), path)
+    def test_pages_uses_installed_command_and_isolates_the_site(self):
+        template = (REPO_ROOT / "templates/pages.yml").read_text()
+        script = template.split("  script:\n    - |\n")[1].split("  pages:\n")[0]
         workspace = make_workspace(self.base, "job")
-
-        result = subprocess.run(
-            [sys.executable, "-E", "-S", str(self.indexer_dir / "indexer.py")],
-            cwd=workspace, env={**clean_env(), **s3_env()}, capture_output=True, text=True,
-        )
-
+        (workspace / "public").mkdir()
+        (workspace / "public/unrelated").touch()
+        (self.base / "coverage-pages-indexer").symlink_to(INDEXER)
+        env = {**clean_env(), **ci_env(branch="refs/merge-requests/1/head"),
+               "PATH": f"{self.base}:{os.environ['PATH']}", "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": BRANCH,
+               "COVERAGE_LAYOUT": "pages", "COVERAGE_TARGETS": json.dumps([S3_TARGET])}
+        result = subprocess.run(["sh", "-c", script], cwd=workspace, env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue((workspace / ".coverage-state" / "publish.paths").is_file())
+        site = workspace / ".coverage-site"
+        self.assertIn(BRANCH, (site / "dsp/index.html").read_text())
+        self.assertFalse((site / "unrelated").exists())
+        self.assertTrue((workspace / "public/unrelated").exists())
 
-    def test_failed_download_reports_the_reason_without_the_host(self):
-        """A connection error of curl names the host in its message, the job log does not.
-
-        Steps
-        1. Run the shell block while curl fails with exit code 7 and a message with the host.
-        Expected result: exit code 1, one error naming the file and the unreachable API, no
-        marker in the output, curl asked once.
-        """
-        result = self.run_block(CURL_STUB_FAIL="1")
-
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("ERROR: cannot download indexer.py from the indexer project: the API is not reachable", result.stderr)
-        self.assertNotIn(LEAK, result.stdout)
-        self.assertNotIn(LEAK, result.stderr)
-        self.assertEqual(len(read_lines(self.log)), 1)
-
-    def test_missing_variable_stops_before_the_first_request(self):
-        """The download step names the missing variable and makes no request.
-
-        Steps
-        1. Run the shell block without COVERAGE_BUCKET.
-        Expected result: exit code 1, an error about the variable, no call of curl.
-        """
-        result = self.run_block(COVERAGE_BUCKET="")
-
+    def test_s3_bundled_script_checks_credentials_before_publishing(self):
+        script = TEMPLATE.read_text().split("  script:\n    - ")[1]
+        env = {**clean_env(), "COVERAGE_INDEXER_DIR": str(REPO_ROOT)}
+        result = subprocess.run(["sh", "-c", script], cwd=self.base, env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stderr.strip(), "ERROR: COVERAGE_BUCKET is not set")
-        self.assertFalse(self.log.exists())
+        self.assertFalse((self.base / "public").exists())
 
 
 if __name__ == "__main__":

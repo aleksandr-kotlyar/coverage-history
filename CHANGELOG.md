@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- GitLab Pages and S3 components now use a shared image with the publisher,
+  Git, LCOV and `s5cmd`. Remove `indexer-project` and any LCOV setup.
+  Omit `image` or point it to a mirror or derivative of the bundled image.
+
 ## v0.4.0
 
 - Choose Light or Dark on the dashboard. The default follows your system theme.
