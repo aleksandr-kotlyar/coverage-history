@@ -18,11 +18,6 @@ require_var() {
 }
 
 require_var COVERAGE_BUCKET
-# The project segment of the storage path is the project of the pipeline unless the job names
-# another one, the same default as in s3.py.
-COVERAGE_PROJECT="${COVERAGE_PROJECT:-${CI_PROJECT_NAME:-}}"
-require_var COVERAGE_PROJECT
-export COVERAGE_PROJECT
 require_var COVERAGE_SERVICE
 require_var COVERAGE_S3_PREFIX
 require_var COVERAGE_INDEXER_DIR

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- GitLab S3 paths now include the full project namespace. Set
+  `COVERAGE_PROJECT: "$CI_PROJECT_NAME"` before upgrading to keep using
+  an existing name-only history.
 - After each release, GHCR and GitLab remove older intermediate images.
   Pin a release SHA to keep pulling the same build.
 - The GitHub Action and the `actions/pages` and `actions/s3` entry points

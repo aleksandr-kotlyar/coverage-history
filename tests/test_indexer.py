@@ -125,7 +125,7 @@ esac
 """.replace("__FOREIGN_URL__", FOREIGN_URL)
 
 def clean_env():
-    return {k: v for k, v in os.environ.items() if not k.startswith("CI_") and not k.startswith("COVERAGE_")}
+    return {k: v for k, v in os.environ.items() if not k.startswith(("CI_", "COVERAGE_", "GITHUB_"))}
 
 
 def ci_env(pipeline_id=PIPELINE_ID, branch=BRANCH, **extra):
@@ -1299,15 +1299,19 @@ class PublishScriptTest(WorkspaceTestCase):
         branch = read_index(self.workspace / "public" / "branches" / BRANCH_KEY / "index.html")
         self.assertEqual([run["run_key"] for run in branch["runs"]], [RUN_KEY])
 
-    def test_storage_path_defaults_to_the_project_of_the_pipeline(self):
-        """publish_s3.sh needs no COVERAGE_PROJECT in the environment the template gives a job.
+    def test_storage_path_includes_parent_groups_for_reads_and_writes(self):
+        project = f"team/backend/{PROJECT}"
+        result = self.run_publish(self.publish_env(CI_PROJECT_PATH=project))
 
-        Steps
-        1. Run publish_s3.sh with the variables of the CI template, the variables of a job and
-        the predefined CI variables, without COVERAGE_PROJECT.
-        Expected result: exit code 0, s5cmd lists the branches of the project named by
-        CI_PROJECT_NAME and uploads the plan under the same project.
-        """
+        self.assertEqual(result.returncode, 0, result.stderr)
+        root = f"s3://{BUCKET}/coverage/{project}/dsp/"
+        self.assertEqual(self.s5cmd_calls()[0], f"{self.S5CMD_FLAGS} cat {root}index.html")
+        self.assertEqual(len(self.upload_calls()), 4)
+        for operation in self.s5cmd_calls():
+            self.assertIn(root, operation)
+        self.assertEqual(read_index(self.workspace / "public/index.html")["project"], project)
+
+    def test_storage_path_falls_back_to_name_without_ci_project_path(self):
         result = self.run_publish(self.publish_env())
 
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1323,7 +1327,7 @@ class PublishScriptTest(WorkspaceTestCase):
         Expected result: exit code 0, s5cmd lists the branches of coverage/perf/dsp/ and the
         run directory and latest/ are uploaded under coverage/perf/dsp/ too.
         """
-        result = self.run_publish(self.publish_env(COVERAGE_PROJECT="perf"))
+        result = self.run_publish(self.publish_env(CI_PROJECT_PATH=f"team/{PROJECT}", COVERAGE_PROJECT="perf"))
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.s5cmd_calls()[1], f"{self.S5CMD_FLAGS} --json ls s3://{BUCKET}/coverage/perf/dsp/branches/")

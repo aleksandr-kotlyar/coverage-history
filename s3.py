@@ -26,16 +26,16 @@ def branch_key(raw_branch: str) -> str:
     return f"{slugify(raw_branch)}-{digest}"
 
 
-def read_s3_context() -> dict:
+def read_s3_context(project: str) -> dict:
     context = {
-        "project": os.environ.get("COVERAGE_PROJECT") or os.environ.get("CI_PROJECT_NAME", ""),
+        "project": project,
         "service": os.environ.get("COVERAGE_SERVICE", ""),
         "prefix": os.environ.get("COVERAGE_S3_PREFIX", DEFAULT_S3_PREFIX).strip("/"),
         "state_dir": Path(os.environ.get("COVERAGE_STATE_DIR", ".coverage-state")),
         "public_dir": Path(os.environ.get("COVERAGE_PUBLIC_DIR", "public")),
     }
     for name, hint in (
-        ("project", "COVERAGE_PROJECT or CI_PROJECT_NAME"),
+        ("project", "COVERAGE_PROJECT, GITHUB_REPOSITORY, CI_PROJECT_PATH or CI_PROJECT_NAME"),
         ("service", "COVERAGE_SERVICE"),
         ("prefix", "COVERAGE_S3_PREFIX"),
     ):
@@ -196,7 +196,7 @@ def run(coverage_targets, ci):
     if len(coverage_targets) != 1:
         fail(f"the s3 layout publishes exactly one coverage target per job, got {len(coverage_targets)}")
     target = coverage_targets[0]
-    context = read_s3_context()
+    context = read_s3_context(ci["project"])
     if not history.PIPELINE_ID_RE.match(ci["pipeline_id"]):
         fail("CI_PIPELINE_ID must be a numeric pipeline id for the s3 layout")
     if not SHORT_SHA_RE.match(ci["short"]):

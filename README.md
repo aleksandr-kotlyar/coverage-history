@@ -249,9 +249,10 @@ include:
       report-file: build/coverage.info
 ```
 
-Serve `coverage/<CI_PROJECT_NAME>/unit/index.html` from the bucket.
-The job serializes writes per service within the project. If projects
-share a name and a bucket, give each a [unique storage path][writers].
+Serve `coverage/<CI_PROJECT_PATH>/unit/index.html` from the bucket.
+The path includes all parent groups. To keep an existing name-only
+history, set `COVERAGE_PROJECT: "$CI_PROJECT_NAME"` in your CI variables
+before upgrading. The job [serializes writes][writers] per service within the project.
 
 [Virtual-hosted addressing](docs/reference.md#virtual-hosted-addressing) ·
 [Storage and retention][storage] · [Standalone GitLab template][template]

@@ -126,7 +126,7 @@ This job runs on the default branch. For trusted merge requests, the publisher p
 up the source branch name automatically once you enable the job in `rules`.
 Keep credentials restricted to trusted jobs and leave CI debug tracing off.
 
-Serve `coverage/<CI_PROJECT_NAME>/unit/index.html` through your storage's HTTP endpoint
+Serve `coverage/<CI_PROJECT_PATH>/unit/index.html` through your storage's HTTP endpoint
 or a static web server. The publisher leaves bucket access settings unchanged.
 
 ## Virtual-hosted addressing
@@ -170,17 +170,23 @@ Builds and tests can still run in parallel.
 There is [no S3 lock](https://github.com/aleksandr-kotlyar/coverage-history/issues/25).
 CI groups cannot coordinate separate repositories, CI providers or manual CLI runs.
 Route all writes to a given bucket and service path through one queue, or
-give each writer a separate path. For example, GitLab projects `team-a/api`
-and `team-b/api` both default to `api`. Set `COVERAGE_PROJECT` to
-`$CI_PROJECT_PATH` to include the namespace. Changing an existing path
-starts a new history unless you migrate the objects.
+give each writer a separate path. If GitHub and GitLab both publish
+`team/api` to the same bucket, use a different `prefix` for each provider.
 
 ## Storage and retention
 
-For GitHub the default project path is `<owner>/<repository>`. Set
-`project` to override it. The GitLab publisher uses `CI_PROJECT_NAME`
-unless `COVERAGE_PROJECT` is set. Use unique names for projects that
-share a bucket. The default prefix is `coverage`.
+The default prefix is `coverage`. GitHub uses `<owner>/<repository>` unless
+you set `project`. GitLab uses `CI_PROJECT_PATH`, including subgroups, so
+`team-a/api` and `team-b/api` have separate histories.
+
+Changing the project path starts a new history. Existing objects stay in
+place. To keep the previous GitLab path, set the following in `.gitlab-ci.yml`
+before upgrading. Only use this when the old path is unique in the bucket.
+
+```yaml
+variables:
+  COVERAGE_PROJECT: "$CI_PROJECT_NAME"
+```
 
 The following paths are relative to `<prefix>/<project>/<service>/`.
 

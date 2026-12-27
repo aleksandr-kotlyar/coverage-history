@@ -210,6 +210,17 @@ class PublishWithRealS5cmd(unittest.TestCase):
         env.update(overrides)
         return subprocess.run(["sh", str(SCRIPT)], cwd=workspace, env=env, capture_output=True, text=True, check=False)
 
+    def test_same_project_name_in_different_groups_has_separate_history(self):
+        for pipeline, group in (("100", "team/a"), ("101", "team/b"), ("102", "team/a")):
+            result = self.publish(pipeline, pipeline, CI_PROJECT_PATH=f"{group}/{T.PROJECT}")
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+        for group, expected in (("team/a", ["102", "100"]), ("team/b", ["101"])):
+            root = f"coverage/{group}/{T.PROJECT}/dsp"
+            page = self.fake.object(f"{root}/branches/{T.BRANCH_KEY}/index.html")
+            history = T.embedded_data(page.decode())
+            self.assertEqual([run["pipeline_id"] for run in history["runs"]], expected)
+
     def test_diff_script_gets_the_selected_objects_without_storage_credentials(self):
         tool = self.base / "compare"
         tool.write_text("""#!/bin/sh
