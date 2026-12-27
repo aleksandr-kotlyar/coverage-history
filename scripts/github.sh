@@ -1,5 +1,5 @@
 #!/bin/sh
-# The composite actions run in the caller's workspace, beside its coverage artifacts.
+# Run inside the publisher image with the caller's workspace mounted.
 set -eu
 
 COVERAGE_INDEXER_DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -21,11 +21,10 @@ case "$COVERAGE_LAYOUT" in
     ;;
   s3)
     : "${COVERAGE_BUCKET:?bucket is required for s3}"
-    : "${S3CFG_CONTENT:?s3cfg is required}"
     COVERAGE_S3CFG=$(mktemp "$RUNNER_TEMP/coverage-s3cfg.XXXXXX")
     trap 'rm -f "$COVERAGE_S3CFG"' EXIT
-    printf '%s\n' "$S3CFG_CONTENT" > "$COVERAGE_S3CFG"
-    unset S3CFG_CONTENT
+    cat > "$COVERAGE_S3CFG"
+    [ -s "$COVERAGE_S3CFG" ] || { echo "s3cfg is required" >&2; exit 1; }
     export COVERAGE_S3CFG
     sh "$COVERAGE_INDEXER_DIR/scripts/publish_s3.sh"
     ;;

@@ -918,9 +918,10 @@ class PublishScriptTest(WorkspaceTestCase):
             ("s3", BUCKET, "", "s3cfg is required"),
         ]:
             with self.subTest(destination=destination, error=error):
-                env = self.publish_env(COVERAGE_BUCKET=bucket, S3CFG_CONTENT=config)
+                env = self.publish_env(COVERAGE_BUCKET=bucket)
                 env.update(github_env(self.workspace, destination))
-                result = subprocess.run(["sh", GITHUB_SCRIPT], cwd=self.workspace, env=env, capture_output=True, text=True)
+                result = subprocess.run(["sh", GITHUB_SCRIPT], cwd=self.workspace, env=env, input=config,
+                                        capture_output=True, text=True)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(error, result.stderr)
                 self.assertNotIn(LEAK, result.stdout + result.stderr)
@@ -933,9 +934,10 @@ class PublishScriptTest(WorkspaceTestCase):
         1. Run the adapter against a storage stub that rejects the listing.
         Expected result: the job fails without exposing or retaining the credentials.
         """
-        env = self.publish_env(S3CFG_CONTENT=self.S3CFG, S5CMD_STUB_FAIL_LS="1")
+        env = self.publish_env(S5CMD_STUB_FAIL_LS="1")
         env.update(github_env(self.workspace, "s3"))
-        result = subprocess.run(["sh", GITHUB_SCRIPT], cwd=self.workspace, env=env, capture_output=True, text=True)
+        result = subprocess.run(["sh", GITHUB_SCRIPT], cwd=self.workspace, env=env, input=self.S3CFG,
+                                capture_output=True, text=True)
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("cannot list", result.stderr)

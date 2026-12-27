@@ -5,6 +5,9 @@ branding:
   icon: bar-chart-2
   color: green
 inputs:
+  image:
+    description: Full publisher image reference for a mirror, custom tools or a local build.
+    default: ''
   destination:
     description: Where to publish coverage history (pages or s3).
     default: s3
@@ -66,6 +69,8 @@ runs:
       id: build
       shell: bash
       env:
+        COVERAGE_IMAGE: ${{ inputs.image }}
+        COVERAGE_ACTION_REF: ${{ github.action_ref }}
         COVERAGE_LAYOUT: ${{ inputs.destination }}
         COVERAGE_DIFF_SCRIPT: ${{ inputs.diff-script }}
         COVERAGE_REPORT_FILE: ${{ inputs.report-file }}
@@ -80,7 +85,7 @@ runs:
         S3CFG_CONTENT: ${{ inputs.destination == 's3' && inputs.s3cfg || '' }}
         CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         CI_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      run: sh "$GITHUB_ACTION_PATH/scripts/github.sh"
+      run: sh "$GITHUB_ACTION_PATH/scripts/github-docker.sh"
     - name: Upload the coverage site
       if: inputs.destination == 'pages'
       uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5

@@ -1,6 +1,9 @@
 name: Coverage History for S3
 description: Publish a coverage report and update the branch dashboard with s5cmd.
 inputs:
+  image:
+    description: Full publisher image reference for a mirror, custom tools or a local build.
+    default: ''
   report-file:
     description: LCOV, XML or JSON report. Git and genhtml enable full HTML and comparisons for LCOV.
     default: ''
@@ -41,6 +44,8 @@ runs:
     - name: Publish the report and update history
       shell: bash
       env:
+        COVERAGE_IMAGE: ${{ inputs.image }}
+        COVERAGE_ACTION_REF: ${{ github.action_ref }}
         COVERAGE_LAYOUT: s3
         COVERAGE_DIFF_SCRIPT: ${{ inputs.diff-script }}
         COVERAGE_REPORT_FILE: ${{ inputs.report-file }}
@@ -55,4 +60,4 @@ runs:
         S3CFG_CONTENT: ${{ inputs.s3cfg }}
         CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         CI_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      run: sh "$GITHUB_ACTION_PATH/../../scripts/github.sh"
+      run: sh "$GITHUB_ACTION_PATH/../../scripts/github-docker.sh"

@@ -26,7 +26,7 @@ RUN genhtml --version && s5cmd --help | grep -q S3_ADDRESSING_STYLE
 COPY --chmod=755 indexer.py /opt/coverage-history/indexer.py
 COPY inputs.py pages.py s3.py history.py render.py line_coverage.py diff_reports.py /opt/coverage-history/
 COPY assets/ /opt/coverage-history/assets/
-COPY scripts/publish_s3.sh /opt/coverage-history/scripts/
+COPY scripts/github.sh scripts/publish_s3.sh /opt/coverage-history/scripts/
 RUN ln -s /opt/coverage-history/indexer.py /usr/local/bin/coverage-pages-indexer
 
 CMD ["/usr/local/bin/coverage-pages-indexer"]
