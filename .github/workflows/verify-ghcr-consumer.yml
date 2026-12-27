@@ -1,0 +1,22 @@
+name: Verify GHCR consumer
+on:
+  push:
+    branches: [release/ghcr-publisher]
+    paths: [.github/workflows/verify-ghcr-consumer.yml]
+permissions:
+  contents: read
+jobs:
+  consumer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: aleksandr-kotlyar/coverage-history@299231fdd7598cf760ac695f0a252ecb0318b2bd
+        with:
+          destination: pages
+          report-file: tests/reports/coverage.xml
+          cache-key: ghcr-consumer
+      - run: |
+          grep -q '"coverage": 80.0' .pages-cache/manifests/coverage-history.json
+          docker image inspect ghcr.io/aleksandr-kotlyar/coverage-history:299231fdd7598cf760ac695f0a252ecb0318b2bd --format '{{.Id}}'
