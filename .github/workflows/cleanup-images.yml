@@ -1,0 +1,21 @@
+name: Clean up intermediate GHCR images
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  cleanup:
+    if: github.repository == 'aleksandr-kotlyar/coverage-history' && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Remove intermediate images older than the release commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 ci/cleanup_images.py ghcr "$GITHUB_REF_NAME" --apply

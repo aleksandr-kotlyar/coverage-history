@@ -61,11 +61,12 @@ def ghcr_images(headers, release, sha, protected, cutoff):
     owner, package = os.environ["GITHUB_REPOSITORY"].split("/")
     url = f"https://api.github.com/users/{owner}/packages/container/{package}/versions"
     # The release event can arrive before the tag push finishes building.
-    for attempt in range(31):
+    deadline = time.monotonic() + 600
+    while True:
         versions = list(pages(url, headers))
         if any({release, sha}.issubset(v["metadata"]["container"]["tags"]) for v in versions):
             break
-        if attempt == 30:
+        if time.monotonic() >= deadline:
             raise RuntimeError(f"No GHCR image for {release} at {sha}")
         time.sleep(20)
 
@@ -77,7 +78,7 @@ def ghcr_images(headers, release, sha, protected, cutoff):
 
 def gitlab_images(headers, sha, protected, cutoff):
     url = f"{os.environ['CI_API_V4_URL']}/projects/{os.environ['CI_PROJECT_ID']}/registry/repositories"
-    repo, = (r for r in pages(url, headers) if r["location"] == os.environ["CI_REGISTRY_IMAGE"])
+    (repo,) = (r for r in pages(url, headers) if r["location"] == os.environ["CI_REGISTRY_IMAGE"])
     url = f"{url}/{repo['id']}/tags"
     tags = {t["name"] for t in pages(url, headers)}
     if sha not in tags:
@@ -105,6 +106,10 @@ def main():
 
     # Finish pagination and validation before deleting anything.
     plan = list(images)
+    if plan and args.apply:
+        # A new tag or master may have appeared while waiting for the image.
+        _, current, _ = release_scope(args.release)
+        plan = [(url, tags) for url, tags in plan if current.isdisjoint(tags)]
     print(f"{args.registry}: {len(plan)} intermediate images before {cutoff.isoformat()}")
     for url, tags in plan:
         print("Deleting" if args.apply else "Would delete", *tags, flush=True)

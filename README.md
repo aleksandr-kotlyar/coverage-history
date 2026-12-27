@@ -81,8 +81,9 @@ default branch. For branch comparisons, also publish the trusted branches
 you want to track. Keep secrets away from untrusted code and restrict
 access to reports that contain source code.
 
-The examples use `master`. For reproducible builds, pin a full commit SHA
-with a [published image][docker] in the corresponding registry.
+The examples use `master`. For reproducible builds, pin the full SHA of a
+released commit with a [published image][docker]. A later release can
+remove intermediate SHA images.
 
 ## GitHub Action
 

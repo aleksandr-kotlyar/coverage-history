@@ -1,7 +1,7 @@
 include:
   - local: /.gitlab-ci-cov.yaml
 
-stages: [test, build, verify, release]
+stages: [test, build, verify, release, cleanup]
 
 workflow:
   rules:
@@ -24,3 +24,12 @@ publish-component:
   release:
     tag_name: '$CI_COMMIT_TAG'
     description: 'Coverage History $CI_COMMIT_TAG for GitLab Pages, S3 and MinIO. See the [changelog]($CI_PROJECT_URL/-/blob/$CI_COMMIT_TAG/CHANGELOG.md).'
+
+cleanup-images:
+  stage: cleanup
+  image: python:3.12
+  needs: [publish-component]
+  rules:
+    - if: '$CI_COMMIT_TAG && $CI_PROJECT_PATH == "aleksandr-kotlyar/coverage-history"'
+  script:
+    - python3 ci/cleanup_images.py gitlab "$CI_COMMIT_TAG" --apply

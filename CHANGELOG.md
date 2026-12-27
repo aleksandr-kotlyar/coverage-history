@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- After each release, GHCR and GitLab remove older intermediate images.
+  Pin a release SHA to keep pulling the same build.
 - The GitHub Action and the `actions/pages` and `actions/s3` entry points
   run the publisher from GHCR. Use a Linux runner with Docker and remove
   manual LCOV and `s5cmd` setup. Set `image` for mirrors or extra tools.

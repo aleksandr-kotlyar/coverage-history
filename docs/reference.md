@@ -97,8 +97,8 @@ Prebuilt comparisons take precedence over a script or automatic diff.
 
 Use the [template](../ci/s3-publish.gitlab-ci.yml) if you need to extend
 a GitLab job directly. Set up the [S3 credentials](../README.md#s3).
-Set the project CI/CD variable `COVERAGE_HISTORY_SHA` to the full commit SHA
-of a published image so the template and image use the same revision.
+Set the project CI/CD variable `COVERAGE_HISTORY_SHA` to the full SHA of a
+released commit with a published image so the template and image stay in sync.
 
 ```yaml
 include:
@@ -314,6 +314,14 @@ version tags.
 | --- | --- |
 | GitHub Action | `ghcr.io/aleksandr-kotlyar/coverage-history:<action-ref>` |
 | GitLab component | `registry.gitlab.com/aleksandr-kotlyar/coverage-history:<component-sha>` |
+
+Each registry keeps intermediate builds until a release. After a stable
+GitHub Release is published and its image is available, GHCR removes
+SHA-only versions built before the release commit. GitLab removes those
+SHA tags after publishing the component. Both keep the current `master`
+and every commit tagged `vX.Y.Z`, including older releases. Using the
+release commit time protects newer builds even if cleanup runs late.
+For long-lived pins, use a release SHA or mirror the image yourself.
 
 On GitHub use a published SHA, version tag or `master`. The composite
 Action runs Docker on the runner. Pages caching, artifact upload and
