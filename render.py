@@ -2,6 +2,7 @@
 
 import html
 import json
+import posixpath
 import stat
 from datetime import datetime, timezone
 from html.parser import HTMLParser
@@ -152,7 +153,7 @@ def coverage_cell(report_dir, row):
     value = fmt_cov(row.get("coverage"))
     if not row.get("has_report", True):
         return text_cell(value)
-    return link_cell(f"{html.escape(report_dir)}/index.html", value, css_class="coverage")
+    return link_cell(f"{report_dir}/index.html", value, css_class="coverage")
 
 
 def diff_cell(row, report_dir, value, default=None, *, highlight=False):
@@ -172,72 +173,11 @@ def diff_cell(row, report_dir, value, default=None, *, highlight=False):
     return f"<td{attr}>{text}</td>"
 
 
-def pages_summary(unit_name: str, nav_targets, rows, default_branch: str):
-    default, comparisons = history.compare_with_default(rows, default_branch)
-    default_cell = fmt_default_run(default)
-    lines = []
-    for r, vs_default in comparisons:
-        report_dir = f"../{r['report_dir']}"
-        lines.append(
-            "<tr>"
-            f"<td><a href='./branches/{r['slug']}/index.html'>{r['branch']}</a></td>"
-            f"<td>{r.get('created_at', 'N/A')}</td>"
-            f"<td><a href='{r['commit_url']}'>{r['short']}</a></td>"
-            f"<td><a href='{r['pipeline_url']}'>#{r['pipeline_id']}</a></td>"
-            f"{coverage_cell(report_dir, r)}"
-            f"<td>{fmt_cov(r['prev'])}</td>"
-            f"{diff_cell(r, report_dir, r['diff'])}"
-            f"<td>{default_cell}</td>"
-            f"{diff_cell(r, report_dir, vs_default, default)}"
-            "</tr>"
-        )
-
-    nav_links = ['<a class="btn" href="../">Home</a>']
-    for t in nav_targets:
-        nav_links.append(f'<a class="btn" href="../{t["app"]}/">{t["name"]} Coverage</a>')
-
-    return f"""{page_start(f"{unit_name} Coverage")}
-<div class=\"nav\">{''.join(nav_links)}</div>
-<p class=\"muted\">Select a branch for its history or a coverage percentage for the full report.</p>
-<div class="table-scroll"><table id="summary-table"><thead><tr><th class="sortable" data-sort-type="string">Branch</th><th class="sortable" data-sort-type="date">Run Date</th><th>Commit</th><th>Pipeline</th><th>Coverage</th><th>Prev</th><th>Diff</th><th>{default_branch}</th><th>Vs {default_branch}</th></tr></thead><tbody>
-{''.join(lines) if lines else f'<tr><td colspan="9">No {unit_name} reports found.</td></tr>'}
-</tbody></table></div></div>
-<script>
-{table_sort_script("summary-table")}
-</script>
-</body></html>"""
-
-
-def pages_branch(unit_name: str, branch: str, rows):
-    lines = []
-    for r in rows:
-        report_dir = f"../../../{r['report_dir']}"
-        lines.append(
-            "<tr>"
-            f"<td>{r.get('created_at', 'N/A')}</td>"
-            f"<td><a href='{r['commit_url']}'>{r['short']}</a></td>"
-            f"<td><a href='{r['pipeline_url']}'>#{r['pipeline_id']}</a></td>"
-            f"{coverage_cell(report_dir, r)}"
-            f"<td>{fmt_cov(r['prev'])}</td>"
-            f"{diff_cell(r, report_dir, r['diff'])}"
-            "</tr>"
-        )
-    return f"""{page_start(f"{unit_name} Branch History: {branch}")}
-<div class=\"nav\"><a class=\"btn\" href=\"../../\">Back to Summary</a></div>
-<div class="table-scroll"><table id="history-table"><thead><tr><th class="sortable" data-sort-type="date">Run Date</th><th>Commit</th><th>Pipeline</th><th>Coverage</th><th>Prev</th><th>Diff</th></tr></thead><tbody>
-{''.join(lines) if lines else '<tr><td colspan="6">No branch history found.</td></tr>'}
-</tbody></table></div></div>
-<script>
-{table_sort_script("history-table")}
-</script>
-</body></html>"""
-
-
 def pages_home(targets):
     buttons = "".join(
-        f"<a class=\"btn\" href=\"{t['app']}/\">{t['name']} Coverage</a>" for t in targets
+        f"<a class=\"btn\" href=\"{html.escape(t['app'])}/\">{html.escape(t['name'])} Coverage</a>" for t in targets
     )
-    names = "/".join(t["name"] for t in targets)
+    names = "/".join(html.escape(t["name"]) for t in targets)
     return f"""{page_start("Coverage Home", read_asset("home.css"))}
 <p class="muted">Single Pages deployment with links to {names} reports.</p>
 <div class=\"grid\">{buttons}</div>
@@ -246,7 +186,7 @@ def pages_home(targets):
 
 def link_cell(href: str, text, css_class: str = "") -> str:
     attr = f" class='{css_class}'" if css_class else ""
-    return f"<td><a{attr} href='{href}'>{html.escape(str(text))}</a></td>"
+    return f"<td><a{attr} href='{html.escape(href)}'>{html.escape(str(text))}</a></td>"
 
 
 def text_cell(text) -> str:
@@ -265,11 +205,8 @@ def fmt_run_date(value) -> str:
     return created.strftime("%Y-%m-%d %H:%M:%S")
 
 
-S3_DATA_TAG = '<script type="application/json" id="coverage-data">'
-
-
 def render_table_page(title: str, nav_links, intro: str, table_id: str, header: str, rows_html: str, data: dict) -> str:
-    nav = "".join(f'<a class="btn" href="{href}">{html.escape(label)}</a>' for label, href in nav_links)
+    nav = "".join(f'<a class="btn" href="{html.escape(href)}">{html.escape(label)}</a>' for label, href in nav_links)
     # A branch name can contain a closing script tag, even in a non-executable script.
     payload = json.dumps(data, allow_nan=False).replace("<", r"\u003c")
     return f"""{page_start(title, read_asset("s3.css"))}
@@ -281,42 +218,42 @@ def render_table_page(title: str, nav_links, intro: str, table_id: str, header: 
 <script>
 {table_sort_script(table_id)}
 </script>
-{S3_DATA_TAG}{payload}</script>
+{history.DATA_TAG}{payload}</script>
 </body></html>"""
 
 
-def s3_run_path(row):
-    return ("runs/" if row.get("legacy") else "") + row["run_key"]
-
-
-def s3_run_cells(row, run_dir: str, pipeline_base: str) -> str:
+def run_cells(row, run_dir, pipeline_base):
     pipeline_id = str(row["pipeline_id"])
     label = f"#{pipeline_id}"
+    commit = text_cell(row["commit_short_sha"])
     pipeline = text_cell(label)
-    if pipeline_base and history.PIPELINE_ID_RE.fullmatch(pipeline_id):
+    if row.get("commit_url"):
+        commit = link_cell(row["commit_url"], row["commit_short_sha"])
+    if row.get("pipeline_url"):
+        pipeline = link_cell(row["pipeline_url"], label)
+    elif pipeline_base and history.PIPELINE_ID_RE.fullmatch(pipeline_id):
         pipeline = link_cell(pipeline_base + pipeline_id, label)
     return (
         text_cell(fmt_run_date(row.get("created_at")))
-        + text_cell(row["commit_short_sha"])
-        + pipeline
-        + coverage_cell(f"{run_dir}/html", row)
+        + commit + pipeline
+        + coverage_cell(history.report_path(row, run_dir), row)
         + text_cell(fmt_cov(row.get("prev")))
         + diff_cell(row, run_dir, row.get("diff"))
     )
 
 
-def s3_summary(name: str, data: dict, pipeline_base: str) -> str:
+def summary(name, data, pipeline_base, nav):
     rows, default_branch = data["branches"], data["default_branch"]
     default, comparisons = history.compare_with_default(rows, default_branch)
     default_cell = fmt_default_run(default)
     lines = []
     for r, vs_default in comparisons:
         branch_dir = f"branches/{r['branch_key']}"
-        run_dir = f"{branch_dir}/{s3_run_path(r)}"
+        run_dir = history.run_path(r)
         lines.append(
             "<tr>"
             + link_cell(f"{branch_dir}/index.html", r["branch"])
-            + s3_run_cells(r, run_dir, pipeline_base)
+            + run_cells(r, run_dir, pipeline_base)
             + text_cell(default_cell)
             + diff_cell(r, run_dir, vs_default, default, highlight=True)
             + "</tr>"
@@ -331,7 +268,7 @@ def s3_summary(name: str, data: dict, pipeline_base: str) -> str:
     body = "".join(lines) if lines else '<tr><td colspan="9">No reports found.</td></tr>'
     return render_table_page(
         f"{name} Coverage",
-        [],
+        nav,
         "Latest pipeline per branch. Select a branch for its history or a coverage percentage for the HTML report.",
         "summary-table",
         header,
@@ -340,12 +277,16 @@ def s3_summary(name: str, data: dict, pipeline_base: str) -> str:
     )
 
 
-def s3_branch(name: str, data: dict, pipeline_base: str) -> str:
+def branch_page(name, data, pipeline_base):
     branch, rows = data["branch"], data["runs"]
     nav = [("Back to Summary", "../../index.html")]
     if rows and rows[0].get("has_report", True):
         nav.append(("Latest report", "latest/index.html"))
-    lines = ["<tr>" + s3_run_cells(r, s3_run_path(r), pipeline_base) + "</tr>" for r in rows]
+    branch_dir = f"branches/{data['branch_key']}"
+    lines = []
+    for row in rows:
+        run_dir = posixpath.relpath(history.run_path(row), branch_dir)
+        lines.append("<tr>" + run_cells(row, run_dir, pipeline_base) + "</tr>")
     header = (
         '<th class="sortable" data-sort-type="string">Run Date (UTC)</th>'
         "<th>Commit</th><th>Pipeline</th><th>Coverage</th><th>Prev</th><th>Diff</th>"
@@ -362,10 +303,28 @@ def s3_branch(name: str, data: dict, pipeline_base: str) -> str:
     )
 
 
-def s3_latest(name: str, record: dict) -> str:
+def write_indexes(root, name, common, histories, latest_rows, pipeline_base="", nav=()):
+    """Pages rebuilds every branch. S3 normally writes only the current branch."""
+    paths = []
+    for branch, runs in histories.items():
+        key = history.branch_key(branch)
+        relative = f"branches/{key}/index.html"
+        (root / relative).parent.mkdir(parents=True, exist_ok=True)
+        data = dict(common, branch=branch, branch_key=key, runs=runs)
+        (root / relative).write_text(branch_page(name, data, pipeline_base), encoding="utf-8")
+        paths.append(relative)
+    data = dict(common, branches=sorted(latest_rows, key=lambda row: row["branch"]))
+    (root / "index.html").write_text(summary(name, data, pipeline_base, nav), encoding="utf-8")
+    return [*paths, "index.html"]
+
+
+def latest(name: str, record: dict) -> str:
     # Storage keeps one copy of the report per run, so the stable latest link is a redirect page.
     # A summary-only run must not leave the previous report at the stable URL.
-    report_href = f"../{record['run_key']}/html/index.html" if record["has_report"] else "../index.html"
+    report_href = "../index.html"
+    if record["has_report"]:
+        report = history.report_path(record, history.run_path(record))
+        report_href = posixpath.relpath(f"{report}/index.html", f"branches/{record['branch_key']}/latest")
     label = "Open coverage report" if record["has_report"] else "Branch history"
     title = f"{name} latest coverage: {record['branch']}"
     return f"""<!doctype html>

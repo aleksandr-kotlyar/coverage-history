@@ -7,7 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_indexer import ci_env, run_indexer
+from test_indexer import ci_env, run_indexer, SHORT_SHA
+from history import branch_key
 
 
 class GenhtmlTest(unittest.TestCase):
@@ -56,7 +57,7 @@ fi
         env["CI_COMMIT_SHA"] = sha
         result = run_indexer(self.root, env)
         self.assertEqual(result.returncode, 0, result.stderr)
-        return self.root / f"public/app/{branch}/{pipeline}/diff"
+        return self.root / f"public/app/branches/{branch_key(branch)}/{pipeline}-{SHORT_SHA}/diff"
 
     def test_first_lcov_report_is_clickable_on_pages_and_s3(self):
         sha = self.commit("x = 1\n")
@@ -77,7 +78,7 @@ fi
         (self.root / "custom").mkdir()
         (self.root / "custom/index.html").write_text("original")
         diff = self.publish(2, "master", sha, 1, COVERAGE_HTML_DIR="custom")
-        self.assertEqual((diff.parent / "index.html").read_text(), "original")
+        self.assertEqual((diff.parent / "html/index.html").read_text(), "original")
         self.assertTrue((diff / "1/index.html").is_file())
 
     def test_selects_both_baselines_and_omits_empty_patch(self):
@@ -100,7 +101,7 @@ fi
         self.tool.write_text('#!/bin/sh\necho partial > "${7:-$5}/index.html"\nexit 1\n')
         diff = self.publish(3, "topic", sha, 1)
         self.assertFalse(diff.exists())
-        self.assertFalse((diff.parent / "index.html").exists())
+        self.assertFalse((diff.parent / "html/index.html").exists())
         page = (self.root / "public/app/index.html").read_text()
         self.assertIn("+100.00%", page)
         self.assertNotIn("/diff/", page)
@@ -130,4 +131,4 @@ fi
         self.git("rm", "--cached", "code.py")
         diff = self.publish(2, "topic", sha, 1)
         self.assertFalse(diff.exists())
-        self.assertFalse((diff.parent / "index.html").exists())
+        self.assertFalse((diff.parent / "html/index.html").exists())

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Pages now uses the same HTML indexes, branch keys and report layout as S3.
+  Keep the existing cache key to import prior history and preserve report URLs.
+  Update bookmarks to branch histories from the dashboard. See the
+  [Pages cache](docs/reference.md#pages-cache) for recovery instructions.
 - GitLab S3 paths now include the full project namespace. Set
   `COVERAGE_PROJECT: "$CI_PROJECT_NAME"` before upgrading to keep using
   an existing name-only history.

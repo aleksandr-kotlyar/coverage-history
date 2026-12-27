@@ -59,9 +59,9 @@ jobs:
           s3cfg: *s3cfg
       - name: Check links, upload destination and secret file cleanup
         run: |
-          manifest=".pages-cache/manifests/${GITHUB_REPOSITORY##*/}.json"
-          grep -F "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" "$manifest"
-          grep -F '"coverage": 80.0' "$manifest"
+          dashboard=".pages-cache/indexes/${GITHUB_REPOSITORY##*/}/index.html"
+          grep -F "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" "$dashboard"
+          grep -F '"coverage": 80.0' "$dashboard"
           grep -F '"coverage": 66.67' public/index.html
           grep -F "s3://test-bucket/coverage/$GITHUB_REPOSITORY/unit/index.html" build/calls
           grep -F "s3://test-bucket/coverage/$GITHUB_REPOSITORY/integration/index.html" build/calls

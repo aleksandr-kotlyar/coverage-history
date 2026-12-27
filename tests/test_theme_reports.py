@@ -75,15 +75,13 @@ class ThemeTest(unittest.TestCase):
         if layout == "pages":
             site = site / target["app"]
             dashboards.append(site / "index.html")
-            run = reports = site / "main/11"
-            cached = root / ".pages-cache/reports" / target["app"] / "main/10/index.html"
+            cached = next((root / ".pages-cache/reports" / target["app"]).glob("branches/*/10-*/html/index.html"))
             self.assertEqual(cached.read_bytes(), original)
-            self.assertIn(b"data-coverage-report", (site / "main/10/index.html").read_bytes())
-        else:
-            run = next(site.glob("branches/*/11-*"))
-            reports = run / "html"
-            self.assertFalse((run / "index.html").exists())
-            self.assertIn("coverage-history.theme", (run.parent / "latest/index.html").read_text())
+            self.assertIn(b"data-coverage-report", next(site.glob("branches/*/10-*/html/index.html")).read_bytes())
+        run = next(site.glob("branches/*/11-*"))
+        reports = run / "html"
+        self.assertFalse((run / "index.html").exists())
+        self.assertIn("coverage-history.theme", (run.parent / "latest/index.html").read_text())
         dashboards.append(next(site.glob("branches/*/index.html")))
         for dashboard in dashboards:
             page = dashboard.read_text()

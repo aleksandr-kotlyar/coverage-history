@@ -24,7 +24,8 @@ the measured commit if you want to show source lines. On merge requests
 GitLab uses the source branch name and the pipeline commit.
 
 For Pages, use a distinct `cache-key` for each dashboard. Keep it stable
-across runs. The cache includes reports, manifests and comparison inputs.
+across runs and upgrades. The cache includes dashboards, reports and
+private comparison inputs.
 
 ## Light and dark themes
 
@@ -175,6 +176,38 @@ give each writer a separate path. If GitHub and GitLab both publish
 
 ## Storage and retention
 
+Pages and S3 embed history in the same HTML dashboards. Paths below are
+relative to `<app>/` on Pages and `<prefix>/<project>/<service>/` on S3.
+
+```text
+index.html                                      latest result per branch
+branches/<branch-key>/index.html                branch history
+branches/<branch-key>/latest/index.html         redirect to the latest report
+branches/<branch-key>/<run-key>/html/           full HTML report
+branches/<branch-key>/<run-key>/diff/<base-pipeline-id>/
+```
+
+A branch key combines a slug with eight hex digits of the SHA-1 of the
+branch name. This distinguishes `feature/foo` from `feature-foo`. A run key
+combines the pipeline ID and short commit SHA with a hyphen. A retry
+replaces that run. Late runs leave the newest report at `latest/`. If the
+newest run has only a percentage, `latest/` redirects to the branch history.
+
+### Pages cache
+
+Each deployment rebuilds the site from the HTML indexes under
+`.pages-cache/indexes/<app>/` and the files under `.pages-cache/reports/<app>/`.
+Raw comparison inputs stay under `.pages-cache/inputs/<app>/` outside the site.
+The first upgrade imports `manifests/<app>.json` from the cache and retires it
+after writing the indexes. Existing report links still work. Update bookmarks
+to branch histories using the dashboard links.
+
+If a cached index is unreadable or a known branch index is missing, publication
+stops. Restore the last good cache before retrying. A missing app index can be
+rebuilt from the branch indexes. An expired cache starts a new history.
+
+### S3
+
 The default prefix is `coverage`. GitHub uses `<owner>/<repository>` unless
 you set `project`. GitLab uses `CI_PROJECT_PATH`, including subgroups, so
 `team-a/api` and `team-b/api` have separate histories.
@@ -188,29 +221,11 @@ variables:
   COVERAGE_PROJECT: "$CI_PROJECT_NAME"
 ```
 
-The following paths are relative to `<prefix>/<project>/<service>/`.
-
-```text
-index.html                                      latest result per branch
-branches/<branch-key>/index.html                branch history
-branches/<branch-key>/latest/index.html         redirect to the latest report
-branches/<branch-key>/<run-key>/html/           full HTML report
-branches/<branch-key>/<run-key>/diff/<base-pipeline-id>/
-inputs/<run-key>                                raw input for comparisons
-```
-
-A branch key combines a slug with eight hex digits of the SHA-1 of the
-branch name. This distinguishes `feature/foo` from `feature-foo`. A run key
-combines `CI_PIPELINE_ID` and `CI_COMMIT_SHORT_SHA` with a hyphen. A retry
-replaces that run. A late run leaves `latest/` alone if the downloaded
-metadata includes a newer pipeline.
-
 The service and branch dashboards embed their history as JSON in
 `<script type="application/json" id="coverage-data">`. A normal publish reads
-just these two pages, plus up to two raw inputs for detailed comparisons.
-Only HTML reports and diffs create objects under the run key. For a run
-without a full report, the percentage is plain text. If that run is the
-newest, `latest/` redirects to the branch history.
+just these two pages, plus up to two raw inputs from `inputs/<run-key>`
+for detailed comparisons. Only HTML reports and diffs create objects under
+the run key.
 
 Readers can see the pipeline links built from `CI_PIPELINE_URL` and the
 embedded metadata, including full commit IDs. Keep raw inputs private.
@@ -242,7 +257,7 @@ flowchart TD
     Inputs["CI metadata and reports"] --> Index["indexer.py"]
     Index -->|pages| PagesLayout["pages.py"]
     Index -->|s3| S3Layout["s3.py"]
-    Cache["Cached reports and manifests"] --> PagesLayout
+    Cache["Cached HTML indexes and reports"] --> PagesLayout
     Runs["Service and branch indexes from S3"] --> S3Layout
     PagesLayout --> History["history.py"]
     S3Layout --> History
@@ -256,7 +271,7 @@ flowchart TD
 [inputs.py](../inputs.py) reads CI metadata and report paths. The indexer
 selects [pages.py](../pages.py) or [s3.py](../s3.py) from `COVERAGE_LAYOUT`.
 Both use [line_coverage.py](../line_coverage.py) for totals,
-[history.py](../history.py) for deltas, [diff_reports.py](../diff_reports.py)
+[history.py](../history.py) for keys, history and deltas, [diff_reports.py](../diff_reports.py)
 for reports and comparisons, and [render.py](../render.py) for the dashboard.
 
 For custom CI jobs, pass `CI_COMMIT_REF_NAME`, `CI_COMMIT_SHA`,

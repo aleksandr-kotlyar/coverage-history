@@ -1,6 +1,5 @@
 """Build the S3 report tree and the ordered upload plan for publish_s3.sh."""
 
-import hashlib
 import json
 import os
 import re
@@ -11,19 +10,11 @@ from pathlib import Path
 import diff_reports
 import history
 import render
-from inputs import fail, slugify, target_html_dir, target_summary_file
+from inputs import fail, target_summary_file
 from line_coverage import parse_lines_percent
 
 DEFAULT_S3_PREFIX = "coverage"
 PATH_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
-SHORT_SHA_RE = re.compile(r"^[0-9A-Za-z]+$")
-
-
-def branch_key(raw_branch: str) -> str:
-    # Raw branch names are not safe as storage paths (slashes, long names), so the path uses
-    # a slug plus a short hash of the raw name that keeps distinct names distinct.
-    digest = hashlib.sha1(raw_branch.encode("utf-8")).hexdigest()[:8]
-    return f"{slugify(raw_branch)}-{digest}"
 
 
 def read_s3_context(project: str) -> dict:
@@ -44,28 +35,7 @@ def read_s3_context(project: str) -> dict:
     return context
 
 
-# Keep only the fields needed for navigation, comparisons and rebuilding the tables.
-# In particular, never import URLs or object paths from old reports.
-INDEX_FIELDS = (
-    "branch", "branch_key", "run_key", "pipeline_id", "commit_sha", "commit_short_sha",
-    "created_at", "coverage", "has_report", "has_diff_input", "diff_pipelines", "diff_bases",
-    "prev", "diff", "prev_pipeline", "prev_commit", "legacy",
-)
-
-
-def index_record(row):
-    record = {field: row[field] for field in INDEX_FIELDS if field in row}
-    if (not isinstance(record.get("branch"), str) or not record["branch"]
-            or record.get("branch_key") != branch_key(record["branch"])
-            or not history.PIPELINE_ID_RE.fullmatch(str(record.get("pipeline_id", "")))
-            or not SHORT_SHA_RE.fullmatch(record.get("commit_short_sha", ""))
-            or record.get("run_key") != f"{record['pipeline_id']}-{record['commit_short_sha']}"
-            or not isinstance(record.get("coverage"), (int, float))):
-        fail("invalid coverage history record, refusing to overwrite the indexes")
-    return record
-
-
-def read_index(context, root, relative, field):
+def read_index(context, root, relative):
     """Return rows, None for a missing object, or [] for a pre-migration page."""
     endpoint = os.environ.get("COVERAGE_S3_ENDPOINT")
     if endpoint:
@@ -82,23 +52,11 @@ def read_index(context, root, relative, field):
             return None
         page = path.read_bytes()
 
-    _, tag, rest = page.partition(render.S3_DATA_TAG.encode())
-    table = b"summary-table" if field == "branches" else b"history-table"
-    if (not tag and b'id="coverage-data"' not in page and b'<table id="' + table + b'">' in page
+    table = b"summary-table" if relative == "index.html" else b"history-table"
+    if (b'id="coverage-data"' not in page and b'<table id="' + table + b'">' in page
             and page.rstrip().endswith(b"</body></html>")):
         return []  # Dashboard from before embedded history.
-    payload, end, _ = rest.partition(b"</script>")
-    try:
-        data = json.loads(payload)
-        if (not end or data["project"] != context["project"] or data["service"] != context["service"]
-                or not isinstance(data[field], list) or not data[field]):
-            raise ValueError
-        rows = [index_record(row) for row in data[field]]
-        if field == "runs" and any(f"branches/{row['branch_key']}/index.html" != relative for row in rows):
-            raise ValueError
-        return rows
-    except (ValueError, KeyError, TypeError):
-        fail(f"invalid coverage history in {relative}, refusing to overwrite the indexes")
+    return history.read_index(page, relative, {"project": context["project"], "service": context["service"]})
 
 
 def recover_branches(context, root, legacy):
@@ -126,7 +84,7 @@ def recover_branches(context, root, legacy):
     for key in sorted(keys):
         if not re.fullmatch(r"[a-z0-9-]+-[0-9a-f]{8}", key):
             fail("invalid branch key in storage")
-        rows = read_index(context, root, f"branches/{key}/index.html", "runs")
+        rows = read_index(context, root, f"branches/{key}/index.html")
         if rows is None:
             continue  # An interrupted initial upload may have only the report.
         if rows:
@@ -160,7 +118,7 @@ def legacy_histories(context, root):
             row = json.loads(path.read_bytes())
             if row["project"] != context["project"] or row["service"] != context["service"]:
                 continue
-            records.append(index_record(dict(row, legacy=True)))
+            records.append(history.index_record(dict(row, legacy=True)))
         except (ValueError, KeyError, TypeError):
             fail("invalid legacy coverage history, refusing to overwrite the indexes")
     if not records:
@@ -179,19 +137,6 @@ def pipeline_base_url(pipeline_id: str) -> str:
     return match.group(1) if match else ""
 
 
-def run_record(ci: dict, coverage) -> dict:
-    return {
-        "branch": ci["branch"],
-        "branch_key": branch_key(ci["branch"]),
-        "run_key": f"{ci['pipeline_id']}-{ci['short']}",
-        "pipeline_id": ci["pipeline_id"],
-        "commit_sha": ci["commit"],
-        "commit_short_sha": ci["short"],
-        "created_at": ci["created_at"],
-        "coverage": coverage,
-    }
-
-
 def run(coverage_targets, ci):
     if len(coverage_targets) != 1:
         fail(f"the s3 layout publishes exactly one coverage target per job, got {len(coverage_targets)}")
@@ -199,10 +144,9 @@ def run(coverage_targets, ci):
     context = read_s3_context(ci["project"])
     if not history.PIPELINE_ID_RE.match(ci["pipeline_id"]):
         fail("CI_PIPELINE_ID must be a numeric pipeline id for the s3 layout")
-    if not SHORT_SHA_RE.match(ci["short"]):
+    if not history.SHORT_SHA_RE.fullmatch(ci["short"]):
         fail("CI_COMMIT_SHORT_SHA or CI_COMMIT_SHA is required for the s3 layout")
 
-    html_dir = target_html_dir(target)
     summary_file = target_summary_file(target)
     if not summary_file:
         fail("S3 requires a report_file with line coverage")
@@ -212,7 +156,7 @@ def run(coverage_targets, ci):
     if coverage is None:
         fail(f"cannot read the total line coverage from {summary_file}, check the report format and line counters")
 
-    record = run_record(ci, coverage)
+    record = history.run_record(ci, coverage)
     key = record["branch_key"]
     run_key = record["run_key"]
     root = f"{context['prefix']}/{context['project']}/{context['service']}"
@@ -220,33 +164,20 @@ def run(coverage_targets, ci):
 
     state = context["state_dir"]
     branch = ci["branch"]
-    latest_rows = read_index(context, root, "index.html", "branches")
+    latest_rows = read_index(context, root, "index.html")
     migrated = {}
     if not latest_rows:
         migrated = recover_branches(context, root, legacy=latest_rows == [])
         previous = migrated.pop(branch, [])
         latest_rows = [rows[0] for rows in migrated.values()]
     else:
-        previous = read_index(context, root, f"branches/{key}/index.html", "runs")
+        previous = read_index(context, root, f"branches/{key}/index.html")
         known = next((row for row in latest_rows if row["branch"] == branch), None)
         if previous == [] or (known and not any(row["run_key"] == known["run_key"] for row in previous or [])):
             fail("missing branch history, refusing to overwrite the indexes")
         previous = previous or []
         latest_rows = [row for row in latest_rows if row["branch"] != branch]
     previous = [row for row in previous if row["run_key"] != run_key]
-
-    # Only HTML reports and comparisons need a run directory. Clear stale files on retries.
-    run_path = f"branches/{key}/{run_key}"
-    run_dir = public / run_path
-    if run_dir.exists():
-        shutil.rmtree(run_dir)
-    current_file = diff_reports.input_file(target)
-    record["has_report"] = diff_reports.publish_html(target, html_dir, current_file, run_dir / "html")
-
-    if current_file:
-        state.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(current_file, state / "input")
-        record["has_diff_input"] = True
 
     def restore(base, path):
         # Never use a URL or object path supplied by a previous manifest.
@@ -264,26 +195,19 @@ def run(coverage_targets, ci):
         )
         return result.returncode == 0 and path.is_file()
 
-    diff_reports.publish(target, record, previous + latest_rows, ci, run_dir, current_file, restore)
+    run_path = history.run_path(record)
+    run_dir = public / run_path
+    diff_reports.publish_run(target, record, previous + latest_rows, ci, run_dir, state / "input", restore)
     pipeline_base = pipeline_base_url(ci["pipeline_id"])
-    branch_history = history.annotate_history([*previous, index_record(record)])
+    branch_history = history.annotate_history([*previous, history.index_record(record)])
     newest = branch_history[0]
     latest_rows.append(newest)
-    latest_rows.sort(key=lambda row: row["branch"])
 
     # Normally only the current branch changes. Upgrade all old branch pages before
     # switching the service index so subsequent jobs need only two objects.
     common = {"project": context["project"], "service": context["service"], "default_branch": ci["default_branch"]}
-    branch_pages = []
-    for name, rows in [*migrated.items(), (branch, branch_history)]:
-        branch_id = branch_key(name)
-        page = f"branches/{branch_id}/index.html"
-        (public / page).parent.mkdir(parents=True, exist_ok=True)
-        data = dict(common, branch=name, branch_key=branch_id, runs=rows)
-        (public / page).write_text(render.s3_branch(target["name"], data, pipeline_base), encoding="utf-8")
-        branch_pages.append(page)
-    service = dict(common, branches=latest_rows)
-    (public / "index.html").write_text(render.s3_summary(target["name"], service, pipeline_base), encoding="utf-8")
+    migrated[branch] = branch_history
+    paths = render.write_indexes(public, target["name"], common, migrated, latest_rows, pipeline_base)
 
     # A late run fills a gap in history without moving the latest redirect backwards.
     update_latest = history.pipeline_order(record) >= history.pipeline_order(newest)
@@ -291,11 +215,10 @@ def run(coverage_targets, ci):
     shutil.rmtree(latest_dir, ignore_errors=True)
     if update_latest:
         latest_dir.mkdir(parents=True)
-        (latest_dir / "index.html").write_text(render.s3_latest(target["name"], record), encoding="utf-8")
+        (latest_dir / "index.html").write_text(render.latest(target["name"], record), encoding="utf-8")
 
     # Upload plan for scripts/publish_s3.sh, one "<local path> <storage key>" per line.
     # Upload reports before any index can link to them.
-    paths = [*branch_pages, "index.html"]
     if run_dir.is_dir():
         render.theme_reports(run_dir)
         paths.insert(0, f"{run_path}/")
@@ -319,7 +242,7 @@ def run(coverage_targets, ci):
     state.mkdir(parents=True, exist_ok=True)
     paths_file = state / "publish.paths"
     uploads = [f"{public}/{local} {remote}\n" for local, remote in plan]
-    if current_file:
+    if record.get("has_diff_input"):
         uploads.insert(0, f"{state}/input {root}/inputs/{run_key}\n")
     paths_file.write_text("".join(uploads), encoding="utf-8")
     print(f"Coverage publish: upload plan is written to {paths_file}")

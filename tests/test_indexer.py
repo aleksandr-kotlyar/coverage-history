@@ -16,6 +16,7 @@ from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 with mock.patch.object(sys, "path", [str(REPO_ROOT), *sys.path]):
+    import history
     import inputs
     import s3
 
@@ -228,10 +229,20 @@ def read_index(path):
     return embedded_data(path.read_text(encoding="utf-8"))
 
 
+def legacy_pages_row(app, branch, pipeline, coverage):
+    return {
+        "branch": branch, "pipeline_id": pipeline, "commit": SHA, "short": SHORT_SHA,
+        "pipeline_url": f"https://gitlab.example/team/app/-/pipelines/{pipeline}",
+        "commit_url": f"https://gitlab.example/team/app/-/commit/{SHA}",
+        "created_at": "2026-05-14T15:42:48+03:00", "coverage": coverage,
+        "report_dir": f"{app}/{inputs.slugify(branch)}/{pipeline}",
+    }
+
+
 def legacy_manifest(pipeline_id, branch=BRANCH, coverage=84.32):
     """A pre-dashboard manifests/runs/*.json record, independent of today's output."""
     return {
-        "project": PROJECT, "service": "dsp", "branch": branch, "branch_key": s3.branch_key(branch),
+        "project": PROJECT, "service": "dsp", "branch": branch, "branch_key": history.branch_key(branch),
         "pipeline_id": pipeline_id, "run_key": f"{pipeline_id}-{SHORT_SHA}",
         "commit_sha": SHA, "commit_short_sha": SHORT_SHA, "coverage": coverage,
         "created_at": "2026-05-14T15:42:48+03:00",
@@ -264,7 +275,7 @@ class BranchKeyTest(unittest.TestCase):
         1. Call branch_key() for a branch with slashes and upper case letters.
         Expected result: lower case slug, then 8 hex characters of sha1 of the raw name.
         """
-        key = s3.branch_key("feature/ABC-123/add-auth")
+        key = history.branch_key("feature/ABC-123/add-auth")
 
         self.assertEqual(key, BRANCH_KEY)
 
@@ -275,9 +286,9 @@ class BranchKeyTest(unittest.TestCase):
         1. Call branch_key() for feature/foo, feature-foo and feature_foo.
         Expected result: three distinct keys, none of them equal to another.
         """
-        slash = s3.branch_key("feature/foo")
-        dash = s3.branch_key("feature-foo")
-        underscore = s3.branch_key("feature_foo")
+        slash = history.branch_key("feature/foo")
+        dash = history.branch_key("feature-foo")
+        underscore = history.branch_key("feature_foo")
 
         self.assertNotEqual(slash, dash)
         self.assertNotEqual(slash, underscore)
@@ -393,7 +404,7 @@ class PagesLayoutTest(WorkspaceTestCase):
         Steps
         1. Run two pipelines of one branch for two coverage targets, the second one with a
         changed coverage of app-a.
-        Expected result: pages and manifests match the reference hashes including the sort controls.
+        Expected result: the public dashboards and cached history match, including sort controls.
         """
         workspace = self.write_pages_fixture()
         env = ci_env(branch=PAGES_BRANCH, COVERAGE_TARGETS=PAGES_TARGETS)
@@ -409,36 +420,141 @@ class PagesLayoutTest(WorkspaceTestCase):
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertEqual(sha256(workspace / "public" / "index.html"), "8df9f17910e7f927d1bed4ea07bc2ab7b88b9aa8ceaec8fcebaff875c4a7feb3")
-        self.assertEqual(sha256(workspace / "public" / "app-a" / "index.html"), "9bc7a6730a984b18baae786e53ac762278cf658763cf97d76075b27d2ba08409")
-        self.assertEqual(sha256(workspace / "public" / "app-a" / "branches" / "feature-x-y" / "index.html"), "7fbad3959d2be3afb69b85bd0a20a9589384ac6c4f4207782d20a9f707928961")
-        self.assertEqual(sha256(workspace / "public" / "app-b" / "index.html"), "267289430bc2648859b37a6b20813fafd82176c95664850c46e50f25fb3ec68b")
-        self.assertEqual(sha256(workspace / "public" / "app-b" / "branches" / "feature-x-y" / "index.html"), "75c57da28146f6f69dc8a995fabd035c561ede650c67e898c4cb222871c18b57")
-        self.assertEqual(sha256(workspace / ".pages-cache" / "manifests" / "app-a.json"), "12bd7de79802cdbae867fb0891f832a823cad621214fab25bb060862ad876f41")
-        self.assertEqual(sha256(workspace / ".pages-cache" / "manifests" / "app-b.json"), "ce6feac090a3075b81e9ab2510fcaca099f11c3f1957502b579bae46e3ec54f5")
+        key = history.branch_key(PAGES_BRANCH)
+        for app, values in (("app-a", [86.14, 84.32]), ("app-b", [71.0, 71.0])):
+            site = workspace / "public" / app
+            cache = workspace / ".pages-cache/indexes" / app
+            for page in ("index.html", f"branches/{key}/index.html"):
+                self.assertEqual((site / page).read_bytes(), (cache / page).read_bytes())
+                self.assertIn('class="sortable"', (site / page).read_text())
+            rows = read_index(site / "branches" / key / "index.html")["runs"]
+            self.assertEqual([r["pipeline_id"] for r in rows], ["101", "100"])
+            self.assertEqual([r["coverage"] for r in rows], values)
+            self.assertEqual(read_index(site / "index.html")["branches"], [rows[0]])
+            self.assertIn("feature/x &amp; y", (site / "index.html").read_text())
+            self.assertIn("2026-05-15 07:00:00", (site / "index.html").read_text())
+        self.assertFalse((workspace / ".pages-cache/manifests").exists())
 
-    def test_pages_link_to_a_cached_branch_without_a_slug(self):
-        """A cached report without a slug still has a working branch link.
-
-        Steps
-        1. Remove the slug from a cached branch and publish master.
-        Expected result: the summary links to the generated branch history.
-        """
+    def test_pages_imports_old_cache_without_slug_and_keeps_old_report_links(self):
         workspace = self.write_pages_fixture()
-        first = run_indexer(workspace, ci_env(branch=PAGES_BRANCH, COVERAGE_TARGETS=PAGES_TARGETS))
-        self.assertEqual(first.returncode, 0, first.stderr)
-        manifest = workspace / ".pages-cache" / "manifests" / "app-a.json"
-        rows = json.loads(manifest.read_text(encoding="utf-8"))
-        del rows[0]["slug"]
-        manifest.write_text(json.dumps(rows), encoding="utf-8")
-        shutil.rmtree(workspace / "public")
+        cache = workspace / ".pages-cache"
+        manifest = cache / "manifests/app-a.json"
+        manifest.parent.mkdir(parents=True)
+        old = legacy_pages_row("app-a", PAGES_BRANCH, "100", 85)
+        report = cache / "reports" / old["report_dir"] / "index.html"
+        report.parent.mkdir(parents=True)
+        report.write_text("original HTML")
+        old["report_url"] = old.pop("report_dir") + "/index.html"
+        manifest.write_text(json.dumps([old]))
 
-        second = run_indexer(workspace, ci_env(branch="master", pipeline_id="500000", COVERAGE_TARGETS=PAGES_TARGETS))
+        for pipeline in ("101", "102"):
+            result = run_indexer(workspace, ci_env(pipeline, "master", COVERAGE_TARGETS=PAGES_TARGETS))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(manifest.exists())
+            app = workspace / "public/app-a"
+            link = f"branches/{history.branch_key(PAGES_BRANCH)}/index.html"
+            self.assertIn(f"href='{link}'>feature/x &amp; y</a>", (app / "index.html").read_text())
+            self.assertIn("href='../../feature-x-y/100/index.html'", (app / link).read_text())
+            self.assertEqual((app / "feature-x-y/100/index.html").read_text(), "original HTML")
+            self.assertIn("../../../feature-x-y/100/index.html", (app / link).with_name("latest").joinpath("index.html").read_text())
+            shutil.rmtree(workspace / "public")
 
-        self.assertEqual(second.returncode, 0, second.stderr)
-        app = workspace / "public" / "app-a"
-        link = "./branches/feature-x-y/index.html"
-        self.assertIn(f"href='{link}'>{PAGES_BRANCH}</a>", (app / "index.html").read_text(encoding="utf-8"))
-        self.assertTrue((app / link).is_file())
+    def test_pages_uses_cached_comparison_input_across_migration(self):
+        workspace = self.write_pages_fixture()
+        cache = workspace / ".pages-cache"
+        old = legacy_pages_row("app-a", "master", "100", 72)
+        old["has_diff_input"] = True
+        (cache / "manifests").mkdir(parents=True)
+        (cache / "manifests/app-a.json").write_text(json.dumps([old]))
+        (cache / "inputs/app-a").mkdir(parents=True)
+        (cache / "inputs/app-a/100").write_text("previous input")
+        tool = workspace / "compare"
+        tool.write_text('#!/bin/sh\ncat "$COVERAGE_BASE_FILE" > "$COVERAGE_DIFF_DIR/index.html"\n')
+        tool.chmod(0o755)
+        env = ci_env("101", "master", COVERAGE_APP="app-a", COVERAGE_DIFF_SCRIPT="./compare",
+                     COVERAGE_REPORT_FILE="build/coverage-summary_unit_tests_a.txt")
+        result = run_indexer(workspace, env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        site = workspace / "public"
+        comparison = next(site.glob("app-a/branches/master-*/101-*/diff/100/index.html"))
+        self.assertEqual(comparison.read_text(), "previous input")
+        self.assertTrue((cache / "inputs/app-a" / f"101-{SHORT_SHA}").is_file())
+        self.assertFalse(list(site.rglob("inputs")))
+
+    def test_pages_separates_colliding_slugs_and_keeps_latest_on_late_runs_and_retries(self):
+        workspace = self.write_pages_fixture()
+        for pipeline, branch in (("20", "feature/foo"), ("21", "feature-foo"), ("10", "feature/foo"),
+                                 ("10", "feature/foo"), ("22", "feature/</script><script>unexpected()")):
+            result = run_indexer(workspace, ci_env(pipeline, branch, COVERAGE_TARGETS=PAGES_TARGETS))
+            self.assertEqual(result.returncode, 0, result.stderr)
+        app = workspace / "public/app-a"
+        summary = (app / "index.html").read_text()
+        self.assertNotIn("<script>unexpected()", summary)
+        self.assertEqual(len(embedded_data(summary)["branches"]), 3)
+        for key, ids in (("feature-foo-87171ad4", ["20", "10"]), ("feature-foo-e9b27ac9", ["21"])):
+            self.assertIn(f"href='branches/{key}/index.html'", summary)
+            root = app / "branches" / key
+            rows = read_index(root / "index.html")["runs"]
+            self.assertEqual([row["pipeline_id"] for row in rows], ids)
+            self.assertIn(f"../{ids[0]}-{SHORT_SHA}/html/index.html", (root / "latest/index.html").read_text())
+
+    def test_pages_and_s3_agree_on_history_and_links(self):
+        pages = make_workspace(self.base, "pages")
+        storage = make_workspace(self.base, "storage")
+        for pipeline, branch, percent in [("1", "master", 80), ("2", BRANCH, 70),
+                                          ("3", BRANCH, 74), ("4", "master", 83)]:
+            for workspace, env in [(pages, ci_env(pipeline, branch, COVERAGE_TARGETS=json.dumps([S3_TARGET]))),
+                                   (storage, s3_env(pipeline_id=pipeline, branch=branch))]:
+                (workspace / S3_TARGET["summary_file"]).write_text(f"lines {percent}%")
+                result = run_indexer(workspace, env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+            seed_state(storage, storage)
+
+        app = pages / "public/dsp"
+        bucket = storage / "public"
+        for path, field in [("index.html", "branches"), (f"branches/{BRANCH_KEY}/index.html", "runs")]:
+            rows = read_index(app / path)[field]
+            for row in rows:
+                self.assertIn("pipeline_url", row)
+                self.assertIn("commit_url", row)
+                del row["pipeline_url"], row["commit_url"]
+            self.assertEqual(rows, read_index(bucket / path)[field])
+        self.assertIn('<td class="below-default">-9.00%</td>', (app / "index.html").read_text())
+        latest = f"branches/{BRANCH_KEY}/latest/index.html"
+        self.assertEqual((app / latest).read_bytes(), (bucket / latest).read_bytes())
+
+    def test_pages_rejects_broken_cache_before_updating_it(self):
+        workspace = self.write_pages_fixture()
+        cache = workspace / ".pages-cache"
+        manifest = cache / "manifests/app-a.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text("[{")
+        env = ci_env("101", "master", COVERAGE_TARGETS=PAGES_TARGETS)
+        self.assertNotEqual(run_indexer(workspace, env).returncode, 0)
+        self.assertEqual(manifest.read_text(), "[{")
+        manifest.unlink()
+        self.assertEqual(run_indexer(workspace, env).returncode, 0)
+        indexes = cache / "indexes/app-a"
+        summary = indexes / "index.html"
+        branch = next(indexes.glob("branches/*/index.html"))
+        for path, broken in ((summary, b"<html>"), (branch, b"<html>"), (branch, None)):
+            original = path.read_bytes()
+            if broken is None:
+                path.unlink()
+            else:
+                path.write_bytes(broken)
+            before = {p: p.read_bytes() for p in cache.rglob("*") if p.is_file()}
+            result = run_indexer(workspace, dict(env, CI_PIPELINE_ID="102"))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("refusing to overwrite", result.stderr)
+            self.assertEqual({p: p.read_bytes() for p in cache.rglob("*") if p.is_file()}, before)
+            path.write_bytes(original)
+
+        summary.unlink()
+        result = run_indexer(workspace, dict(env, CI_PIPELINE_ID="102"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([r["pipeline_id"] for r in read_index(branch)["runs"]], ["102", "101"])
+        self.assertEqual(read_index(summary)["branches"][0]["pipeline_id"], "102")
 
     def test_pages_layout_reads_the_report_from_custom_paths(self):
         """A target with html_dir and summary_file works in the GitLab Pages layout too.
@@ -456,8 +572,8 @@ class PagesLayoutTest(WorkspaceTestCase):
         result = run_indexer(workspace, ci_env(COVERAGE_TARGETS=json.dumps([target])))
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("<html>custom report</html>", (workspace / "public" / "dsp" / "feature-abc-123-add-auth" / PIPELINE_ID / "index.html").read_text(encoding="utf-8"))
-        self.assertIn('"coverage": 42.5', (workspace / ".pages-cache" / "manifests" / "dsp.json").read_text(encoding="utf-8"))
+        self.assertIn("<html>custom report</html>", (workspace / "public/dsp/branches" / BRANCH_KEY / RUN_KEY / "html/index.html").read_text(encoding="utf-8"))
+        self.assertIn('"coverage": 42.5', (workspace / ".pages-cache/indexes/dsp/index.html").read_text(encoding="utf-8"))
 
 
 class S3LayoutTest(WorkspaceTestCase):
@@ -779,7 +895,7 @@ class S3LayoutTest(WorkspaceTestCase):
         seed_state(second, first)
         result = run_indexer(second, s3_env(branch=branch, pipeline_id="482992"))
         self.assertEqual(result.returncode, 0, result.stderr)
-        rows = read_index(second / "public/branches" / s3.branch_key(branch) / "index.html")["runs"]
+        rows = read_index(second / "public/branches" / history.branch_key(branch) / "index.html")["runs"]
         self.assertEqual([row["branch"] for row in rows], [branch, branch])
 
     def test_pages_and_log_carry_no_url(self):

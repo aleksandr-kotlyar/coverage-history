@@ -213,8 +213,8 @@ class CoverageReportsTest(unittest.TestCase):
             COVERAGE_REPORT_FILE="artifact", COVERAGE_HTML_DIR="html", COVERAGE_DIFF_SCRIPT="./compare",
         ))
         self.assertEqual(second.returncode, 0, second.stderr)
-        run = self.root / "public/shop/main/2"
-        self.assertEqual((run / "index.html").read_text(), "full report")
+        run = next(self.root.glob("public/shop/branches/main-*/2-*"))
+        self.assertEqual((run / "html/index.html").read_text(), "full report")
         self.assertEqual((run / "diff/1/index.html").read_text(), "lines 50%\nlines 75%\n")
         self.assertIn("Checkout Coverage", (self.root / "public/index.html").read_text())
 

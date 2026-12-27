@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import history
+from inputs import target_html_dir
 
 
 def comparison_bases(rows, current, default_branch):
@@ -138,7 +139,17 @@ def generate(script, target, ci, base, current_file, base_file, output):
     return (output / "index.html").is_file()
 
 
-def publish(target, current, rows, ci, destination, current_file, restore):
+def publish_run(target, current, rows, ci, destination, input_path, restore):
+    """Build the same report tree for Pages and S3. Keep raw inputs outside the site."""
+    if destination.exists():
+        shutil.rmtree(destination)
+    current_file = input_file(target)
+    current["has_report"] = publish_html(target, target_html_dir(target), current_file, destination / "html")
+    if current_file:
+        input_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(current_file, input_path)
+        current["has_diff_input"] = True
+
     script = os.environ.get("COVERAGE_DIFF_SCRIPT")
     can_generate = current_file and (script or target.get("report_file"))
     if current.get("coverage") is None or not (target.get("diff_dir") or can_generate):

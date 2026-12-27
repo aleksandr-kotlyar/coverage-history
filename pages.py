@@ -1,4 +1,4 @@
-"""Build the Pages site from CI reports and the persistent Pages cache."""
+"""Rebuild the complete Pages site from the dashboards and reports in the CI cache."""
 
 import json
 import os
@@ -9,151 +9,124 @@ from pathlib import Path
 import diff_reports
 import history
 import render
-from inputs import fail, slugify, target_html_dir, target_summary_file
+from inputs import fail, target_html_dir, target_summary_file
 from line_coverage import parse_lines_percent
 
 
-def load_manifest(path: Path):
-    if not path.exists():
-        return []
+def legacy_rows(manifest):
+    """Import the old Pages cache once. Derive report paths from the run, never from a URL."""
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
+        rows = json.loads(manifest.read_bytes())
+        if not isinstance(rows, list):
+            raise ValueError
+        records = []
+        for row in rows:
+            ci = dict(row, commit=row.get("commit", ""), created_at=row.get("created_at", ""))
+            record = history.run_record(ci, row["coverage"])
+            record.update(pages_legacy=True, commit_url=row["commit_url"], pipeline_url=row["pipeline_url"])
+            for field in ("diff_bases", "diff_pipelines", "has_diff_input"):
+                if field in row:
+                    record[field] = row[field]
+            records.append(history.index_record(record, pages=True))
+        return records
+    except (ValueError, KeyError, TypeError, AttributeError):
+        fail(f"invalid Pages history in {manifest}, refusing to overwrite the cache")
+
+
+def read_history(unit, indexes, manifest):
+    summary = indexes / "index.html"
+    if not summary.exists() and manifest.is_file():
+        return legacy_rows(manifest)
+    if not indexes.exists():
         return []
 
+    # The whole site is rebuilt on every deploy, so read every cached branch.
+    # A missing summary can be regenerated, a missing known branch cannot.
+    identity = {"app": unit}
+    rows = []
+    for path in sorted(indexes.glob("branches/*/index.html")):
+        relative = path.relative_to(indexes).as_posix()
+        rows.extend(history.read_index(path.read_bytes(), relative, identity))
+    if summary.is_file():
+        latest = history.read_index(summary.read_bytes(), "index.html", identity)
+        known = {(r["branch"], r["run_key"]) for r in rows}
+        if any((r["branch"], r["run_key"]) not in known for r in latest):
+            fail(f"missing branch history for {unit}, refusing to overwrite the cache")
+    elif not rows:
+        fail(f"missing Pages history for {unit}, refusing to overwrite the cache")
+    return rows
 
-def save_manifest(path: Path, rows):
-    path.write_text(json.dumps(rows, ensure_ascii=True, indent=2), encoding="utf-8")
 
-
-def update_with_current_run(target: dict, ci: dict, reports_dir: Path, manifests_dir: Path):
-    unit = target["app"]
-    branch = ci["branch"]
-    pipeline_id = ci["pipeline_id"]
+def update_with_current_run(target, ci, rows, reports, inputs):
     src = target_html_dir(target)
     summary = target_summary_file(target)
     cov = parse_lines_percent(summary) if summary else None
     if cov is None and summary and (summary.is_file() or target.get("summary_file") or target.get("report_file")):
         print(f"WARNING: cannot read the total line coverage from {summary}", file=sys.stderr)
-    has_html = src and (src / "index.html").is_file()
-    if not has_html and cov is None:
+    if cov is None and not (src and (src / "index.html").is_file()):
         if os.environ.get("COVERAGE_REQUIRE_REPORT") == "true":
             fail(f"HTML coverage report not found: {src / 'index.html'}" if src else "no readable coverage report")
-        return
+        return rows
 
-    slug = slugify(branch)
-    dst = reports_dir / unit / slug / pipeline_id
-    shutil.rmtree(dst, ignore_errors=True)
-    dst.mkdir(parents=True, exist_ok=True)
-    current_file = diff_reports.input_file(target)
-    diff_reports.publish_html(target, src, current_file, dst)
-
-    manifest = manifests_dir / f"{unit}.json"
-    rows = load_manifest(manifest)
-    rows = [r for r in rows if not (r.get("branch") == branch and r.get("pipeline_id") == pipeline_id)]
-    rows.append(
-        {
-            "branch": branch,
-            "slug": slug,
-            "commit": ci["commit"],
-            "short": ci["short"],
-            "pipeline_id": pipeline_id,
-            "pipeline_url": ci["pipeline_url"],
-            "commit_url": ci["commit_url"],
-            "created_at": ci["created_at"],
-            "coverage": cov,
-            "report_dir": f"{unit}/{slug}/{pipeline_id}",
-        }
-    )
-    # Input files belong to the CI cache, never to the public Pages tree.
-    inputs = reports_dir.parent / "inputs" / unit
-    if current_file and history.PIPELINE_ID_RE.fullmatch(pipeline_id):
-        inputs.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(current_file, inputs / pipeline_id)
-        rows[-1]["has_diff_input"] = True
+    record = history.run_record(ci, cov)
+    record.update(commit_url=ci["commit_url"], pipeline_url=ci["pipeline_url"])
+    record = history.index_record(record, pages=True)
+    previous = [r for r in rows if r["branch"] != record["branch"] or r["run_key"] != record["run_key"]]
 
     def restore(base, path):
-        cached = inputs / str(base["pipeline_id"])
+        cached = inputs / (str(base["pipeline_id"]) if base.get("pages_legacy") else base["run_key"])
         if not cached.is_file() or cached.is_symlink():
             return False
         shutil.copyfile(cached, path)
         return True
 
-    diff_reports.publish(target, rows[-1], rows, ci, dst, current_file, restore)
-    save_manifest(manifest, rows)
+    diff_reports.publish_run(target, record, previous, ci, reports / history.run_path(record),
+                             inputs / record["run_key"], restore)
+    return [*previous, record]
 
 
-def build_models(unit: str, reports_dir: Path, manifests_dir: Path, public_dir: Path):
-    manifest = manifests_dir / f"{unit}.json"
-    rows = load_manifest(manifest)
-    valid = []
-
-    for r in rows:
-        report_dir = r.get("report_dir")
-        if not report_dir:
-            old = r.get("report_url", "")
-            report_dir = old[:-11] if old.endswith("/index.html") else old
-            r["report_dir"] = report_dir
-        if not report_dir:
-            continue
-
-        src_dir = reports_dir / report_dir
-        r.pop("has_report", None)
-        if not (src_dir / "index.html").is_file():
-            if r.get("coverage") is None:
-                continue
-            r["has_report"] = False
+def publish_reports(rows, reports, public):
+    for row in rows:
+        relative = history.run_path(row)
+        src = reports / relative
+        row["has_report"] = (reports / history.report_path(row, relative) / "index.html").is_file()
         for key, pattern in (("diff_pipelines", "diff/{}/index.html"), ("diff_bases", "diff-cover-{}.html")):
-            if key in r:
-                r[key] = [base for base in r[key] if (src_dir / pattern.format(base)).is_file()]
-
-        if src_dir.is_dir():
-            shutil.copytree(src_dir, public_dir / report_dir, dirs_exist_ok=True)
-            render.theme_reports(public_dir / report_dir)
-        valid.append(r)
-
-    save_manifest(manifest, valid)
-
-    histories = dict(history.branch_histories(valid))
-    # Older Pages manifests can lack a slug. Use the same path for the link and the page.
-    for branch, runs in histories.items():
-        runs[0]["slug"] = slugify(branch)
-    return history.latest_runs(histories.items()), histories
+            if key in row:
+                row[key] = [base for base in row[key] if (src / pattern.format(base)).is_file()]
+        if src.is_dir():
+            shutil.copytree(src, public / relative, dirs_exist_ok=True)
+            render.theme_reports(public / relative)
+        yield row
 
 
 def run(coverage_targets, ci):
-    default_branch = ci["default_branch"]
-
-    cache_dir = Path(".pages-cache")
-    reports_dir = cache_dir / "reports"
-    manifests_dir = cache_dir / "manifests"
-    public_dir = Path(os.environ.get("COVERAGE_PUBLIC_DIR", "public"))
-
-    for p in [reports_dir, manifests_dir, *[public_dir / t["app"] for t in coverage_targets]]:
-        p.mkdir(parents=True, exist_ok=True)
+    cache = Path(".pages-cache")
+    public = Path(os.environ.get("COVERAGE_PUBLIC_DIR", "public"))
+    public.mkdir(parents=True, exist_ok=True)
+    (public / "index.html").write_text(render.pages_home(coverage_targets), encoding="utf-8")
 
     for target in coverage_targets:
-        update_with_current_run(target, ci, reports_dir, manifests_dir)
+        unit = target["app"]
+        app = public / unit
+        app.mkdir(exist_ok=True)
+        indexes = cache / "indexes" / unit
+        manifest = cache / "manifests" / f"{unit}.json"
+        reports = cache / "reports" / unit
+        rows = read_history(unit, indexes, manifest)
+        rows = update_with_current_run(target, ci, rows, reports, cache / "inputs" / unit)
+        histories = dict(history.branch_histories(publish_reports(rows, reports, app)))
+        latest = history.latest_runs(histories.items())
+        common = {"app": unit, "default_branch": ci["default_branch"]}
+        nav = [("Home", "../")]
+        nav.extend((f"{t['name']} Coverage", f"../{t['app']}/") for t in coverage_targets if t["app"] != unit)
+        paths = render.write_indexes(app, target["name"], common, histories, latest, nav=nav)
+        for row in latest:
+            directory = app / "branches" / row["branch_key"] / "latest"
+            directory.mkdir(exist_ok=True)
+            (directory / "index.html").write_text(render.latest(target["name"], row), encoding="utf-8")
 
-    latest_rows_by_app = {}
-    history_by_app = {}
-    for target in coverage_targets:
-        latest_rows, history_by_branch = build_models(target["app"], reports_dir, manifests_dir, public_dir)
-        latest_rows_by_app[target["app"]] = latest_rows
-        history_by_app[target["app"]] = history_by_branch
-
-    (public_dir / "index.html").write_text(render.pages_home(coverage_targets), encoding="utf-8")
-    for target in coverage_targets:
-        nav_targets = [t for t in coverage_targets if t["app"] != target["app"]]
-        app_dir = public_dir / target["app"]
-        (app_dir / "index.html").write_text(
-            render.pages_summary(target["name"], nav_targets, latest_rows_by_app[target["app"]], default_branch),
-            encoding="utf-8",
-        )
-        for branch_name, branch_rows in history_by_app[target["app"]].items():
-            branch_dir = app_dir / "branches" / branch_rows[0]["slug"]
-            branch_dir.mkdir(parents=True, exist_ok=True)
-            (branch_dir / "index.html").write_text(
-                render.pages_branch(target["name"], branch_name, branch_rows),
-                encoding="utf-8",
-            )
+        # Cache the published dashboards themselves. Raw comparison inputs stay private.
+        for path in paths:
+            (indexes / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(app / path, indexes / path)
+        manifest.unlink(missing_ok=True)
