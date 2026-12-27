@@ -21,18 +21,13 @@ jobs:
           persist-credentials: false
       - name: Measure checkout coverage
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libcapture-tiny-perl libdatetime-perl libjson-perl libperlio-gzip-perl libtimedate-perl
           python3 -m venv "$RUNNER_TEMP/demo"
           source "$RUNNER_TEMP/demo/bin/activate"
-          . demo/lcov.sh
           . demo/coverage.sh
-          echo "$tools/lcov-2.6/bin" >> "$GITHUB_PATH"
           echo "COVERAGE_BRANCH=$(cat demo/branch)" >> "$GITHUB_ENV"
       - id: coverage
-        uses: aleksandr-kotlyar/coverage-history@v0.4.0
+        uses: aleksandr-kotlyar/coverage-history/actions/pages@a45db613a47a48f1b32be09eac87e0256a4a3a43
         with:
-          destination: pages
           app: checkout
           name: Checkout
           report-file: build/current.info

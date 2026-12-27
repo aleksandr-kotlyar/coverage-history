@@ -5,10 +5,9 @@ workflow:
     - if: '$CI_COMMIT_BRANCH == "demo/pages"'
 
 include:
-  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/pages@v0.4.0
+  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/pages@a45db613a47a48f1b32be09eac87e0256a4a3a43
     inputs:
       stage: coverage-history
-      indexer-project: "90411707"
       coverage-job: checkout-demo
       app: checkout
       name: Checkout
@@ -19,9 +18,6 @@ include:
 
 publish-pages:
   before_script:
-    - apt-get update -qq
-    - apt-get install -y --no-install-recommends libcapture-tiny-perl libdatetime-perl libjson-perl libperlio-gzip-perl libtimedate-perl
-    - . demo/lcov.sh
     - export COVERAGE_BRANCH="$(cat demo/branch)"
 
 test:
