@@ -153,6 +153,31 @@ publish-s3-unit:
     S3_ADDRESSING_STYLE: virtual
 ```
 
+## Concurrent publishers
+
+All branches of a service update the same S3 dashboard. If two jobs read
+the same index, the last upload can hide the other job's update. Queue
+the entire publishing job, from the first history read to the last upload.
+Builds and tests can still run in parallel.
+
+- **GitHub Actions** — use the same [job concurrency group](../README.md#s3-and-minio)
+  across workflows and branches in the repository. Keep `queue: max` and
+  leave `cancel-in-progress` off. GitHub cancels new arrivals when 100 jobs
+  are already waiting.
+- **GitLab** — the S3 component and standalone template set
+  [`resource_group`](https://docs.gitlab.com/ci/yaml/#resource_group) to
+  `coverage-publish-$COVERAGE_SERVICE`. Once publication starts,
+  `interruptible: false` protects it from auto-cancellation by newer commits.
+  Pending jobs can still be canceled.
+
+There is [no S3 lock](https://github.com/aleksandr-kotlyar/coverage-history/issues/25).
+CI groups cannot coordinate separate repositories, CI providers or manual CLI runs.
+Route all writes to a given bucket and service path through one queue, or
+give each writer a separate path. For example, GitLab projects `team-a/api`
+and `team-b/api` both default to `api`. Set `COVERAGE_PROJECT` to
+`$CI_PROJECT_PATH` to include the namespace. Changing an existing path
+starts a new history unless you migrate the objects.
+
 ## Storage and retention
 
 For GitHub the default project path is `<owner>/<repository>`. Set
@@ -187,7 +212,7 @@ newest, `latest/` redirects to the branch history.
 Readers can see the pipeline links built from `CI_PIPELINE_URL` and the
 embedded metadata, including full commit IDs. Keep raw inputs private.
 
-Upgrade all publishers for a service together and serialize their jobs.
+Upgrade all publishers for a service together.
 The first upgrade reads the old `manifests/runs/*.json` and rebuilds the
 branch pages. Old reports stay at their original `runs/<run-key>/` URLs.
 New jobs neither write manifests nor delete objects. If the service page

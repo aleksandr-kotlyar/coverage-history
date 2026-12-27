@@ -91,6 +91,11 @@ Add the publishing job under `jobs` in the same workflow. Both examples use
 the [same Action](action.yml). The default destination is `s3`. Skip the
 LCOV installation step for XML, JSON or text reports.
 
+Set [concurrency][gh-queue] on the publishing job in every workflow that
+writes to the same destination. Use one group across all branches.
+`queue: max` lets up to 100 jobs wait. The default queue replaces a
+waiting job when another arrives, which can leave gaps in history.
+
 ### GitHub Pages
 
 Select **GitHub Actions** as the [Pages source][pages-source]. To build
@@ -105,7 +110,9 @@ publish-pages:
     github.event_name == 'push' &&
     github.ref_type == 'branch' &&
     github.ref_name == github.event.repository.default_branch
-  concurrency: coverage-pages
+  concurrency:
+    group: coverage-pages
+    queue: max
   permissions:
     contents: read
     pages: write
@@ -151,7 +158,9 @@ publish-s3:
     github.event_name == 'push' &&
     github.ref_type == 'branch' &&
     github.ref_name == github.event.repository.default_branch
-  concurrency: coverage-s3-unit
+  concurrency:
+    group: coverage-s3-unit
+    queue: max
   permissions:
     contents: read
   steps:
@@ -179,7 +188,7 @@ publish-s3:
 ```
 
 Serve `coverage/<owner>/<repository>/unit/index.html` from the bucket.
-Use the same concurrency group for all writers to a service.
+Use a separate group for each [independent service][writers].
 
 ## Components
 
@@ -240,8 +249,8 @@ include:
 ```
 
 Serve `coverage/<CI_PROJECT_NAME>/unit/index.html` from the bucket.
-The job serializes writes per service within the project.
-Choose a unique project path if repositories share a name and a bucket.
+The job serializes writes per service within the project. If projects
+share a name and a bucket, give each a [unique storage path][writers].
 
 [Virtual-hosted addressing](docs/reference.md#virtual-hosted-addressing) ·
 [Storage and retention][storage] · [Standalone GitLab template][template]
@@ -270,6 +279,8 @@ contact [Aleksandr Kotlyar](https://github.com/aleksandr-kotlyar).
 [gh-release]: https://github.com/aleksandr-kotlyar/coverage-history/releases/tag/v0.4.0
 [pages-source]: https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages
 [gh-cache]: https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache
+[gh-queue]: https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
+[writers]: docs/reference.md#concurrent-publishers
 [gh-workflow]: https://github.com/aleksandr-kotlyar/coverage-history/blob/demo/pages/.github/workflows/pages-demo.yml
 [gh-secrets]: https://docs.github.com/en/actions/reference/security/secure-use
 [gl-context]: https://docs.gitlab.com/ci/components/#use-component-context-in-components

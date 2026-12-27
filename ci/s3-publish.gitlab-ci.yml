@@ -5,7 +5,8 @@
 .coverage_publish_s3:
   when: on_success
   allow_failure: true
-  interruptible: true
+  # A newer commit must not interrupt a partially uploaded set of indexes.
+  interruptible: false
   timeout: 30m
   # One publisher per service: pipelines of the service wait for each other.
   resource_group: "coverage-publish-$COVERAGE_SERVICE"
