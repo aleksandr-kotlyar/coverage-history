@@ -2,23 +2,50 @@ stages: [test, coverage-history]
 
 workflow:
   rules:
-    - if: '$CI_COMMIT_BRANCH == "demo/pages"'
+    - if: '$CI_COMMIT_BRANCH == "demo/s3"'
 
 include:
-  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/pages@a45db613a47a48f1b32be09eac87e0256a4a3a43
+  - component: $CI_SERVER_FQDN/aleksandr-kotlyar/coverage-history/s3@a45db613a47a48f1b32be09eac87e0256a4a3a43
     inputs:
       stage: coverage-history
       coverage-job: checkout-demo
       app: checkout
       name: Checkout
       report-file: build/current.info
-      cache-key: checkout-pages-demo
       rules:
-        - if: '$CI_COMMIT_BRANCH == "demo/pages"'
+        - if: '$CI_COMMIT_BRANCH == "demo/s3"'
 
-publish-pages:
+publish-s3-unit:
+  services:
+    - name: docker.io/chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7
+      alias: minio
+      command: ["server", "/tmp/data"]
+      variables:
+        HEALTHCHECK_TCP_PORT: "9000"
+  variables:
+    # MinIO and its demo credentials live only inside this job.
+    MINIO_ROOT_USER: checkout-demo
+    MINIO_ROOT_PASSWORD: "demo-$CI_PIPELINE_ID-only"
+    COVERAGE_BUCKET: checkout-demo
+    AWS_REGION: us-east-1
   before_script:
     - export COVERAGE_BRANCH="$(cat demo/branch)"
+    - export AWS_ACCESS_KEY_ID="$MINIO_ROOT_USER" AWS_SECRET_ACCESS_KEY="$MINIO_ROOT_PASSWORD"
+    - export COVERAGE_S3CFG="$(mktemp)"
+    - |
+      cat > "$COVERAGE_S3CFG" <<EOF
+      [default]
+      host_base = minio:9000
+      use_https = False
+      bucket_location = us-east-1
+      access_key = $AWS_ACCESS_KEY_ID
+      secret_key = $AWS_SECRET_ACCESS_KEY
+      EOF
+    - s5cmd --endpoint-url http://minio:9000 mb "s3://$COVERAGE_BUCKET"
+  script:
+    - !reference [.coverage_publish_s3, script]
+    - s5cmd --endpoint-url http://minio:9000 cp "s3://$COVERAGE_BUCKET/coverage/$CI_PROJECT_PATH/unit/*" build/published/
+    - sh demo/check-s3.sh "$CI_PIPELINE_ID-$CI_COMMIT_SHORT_SHA"
 
 test:
   stage: test

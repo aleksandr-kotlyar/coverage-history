@@ -1,0 +1,54 @@
+name: Checkout coverage on S3
+on:
+  push:
+    branches: [demo/s3]
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      # Disposable credentials for this job's private Docker bridge.
+      AWS_ACCESS_KEY_ID: checkout-demo
+      AWS_SECRET_ACCESS_KEY: demo-${{ github.run_id }}-${{ github.run_attempt }}-only
+      AWS_REGION: us-east-1
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Measure checkout coverage
+        run: |
+          python3 -m venv "$RUNNER_TEMP/demo"
+          source "$RUNNER_TEMP/demo/bin/activate"
+          . demo/coverage.sh
+          echo "COVERAGE_BRANCH=$(cat demo/branch)" >> "$GITHUB_ENV"
+      - name: Start an empty MinIO bucket
+        id: minio
+        run: |
+          docker run -d --name minio \
+            -e MINIO_ROOT_USER="$AWS_ACCESS_KEY_ID" -e MINIO_ROOT_PASSWORD="$AWS_SECRET_ACCESS_KEY" \
+            docker.io/chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7 server /tmp/data
+          host="$(docker inspect -f '{{.NetworkSettings.Networks.bridge.IPAddress}}' minio):9000"
+          curl -fsS --retry 15 --retry-all-errors --retry-delay 1 "http://$host/minio/health/ready"
+          aws --endpoint-url "http://$host" s3 mb s3://checkout-demo
+          echo "host=$host" >> "$GITHUB_OUTPUT"
+      - uses: aleksandr-kotlyar/coverage-history/actions/s3@a45db613a47a48f1b32be09eac87e0256a4a3a43
+        with:
+          app: checkout
+          name: Checkout
+          report-file: build/current.info
+          bucket: checkout-demo
+          s3cfg: |
+            [default]
+            host_base = ${{ steps.minio.outputs.host }}
+            use_https = False
+            bucket_location = us-east-1
+            access_key = ${{ env.AWS_ACCESS_KEY_ID }}
+            secret_key = ${{ env.AWS_SECRET_ACCESS_KEY }}
+      - name: Verify the published report
+        run: |
+          aws --endpoint-url "http://${{ steps.minio.outputs.host }}" s3 cp --recursive --only-show-errors \
+            "s3://checkout-demo/coverage/$GITHUB_REPOSITORY/unit/" build/published/
+          sh demo/check-s3.sh "$GITHUB_RUN_ID-${GITHUB_SHA:0:8}"
