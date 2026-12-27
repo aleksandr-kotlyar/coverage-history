@@ -66,9 +66,9 @@ The Action and S3 component default to `unit`.
 branch. The column uses your default branch name.
 Without matching HTML the delta stays visible as text.
 
-For LCOV, put Git and `genhtml` (tested with LCOV 2.6) on the publisher's
-`PATH`. Check out the measured commit with its history. Use tracked source
-paths relative to the repository root in the LCOV file.
+Both CI images include Git and LCOV 2.6. For local CLI runs, put Git and
+`genhtml` on `PATH`. Check out the measured commit with its history. Use
+tracked source paths relative to the repository root in the LCOV file.
 
 Coverage History runs `git diff` and `genhtml` for each available baseline.
 The first run stores a baseline. Missing commits, tools or baselines leave the
@@ -136,12 +136,9 @@ Some S3 providers require `bucket.storage.example.com/key` and reject
 Keep `host_base = storage.example.com` in the S3 config. The client adds
 the bucket name from the job.
 
-The [upstream s5cmd v2.3.0](https://github.com/peak/s5cmd/tree/v2.3.0)
-in the GitHub example uses path-style requests for custom endpoints.
-For virtual-hosted addressing, install a build that lists
-`S3_ADDRESSING_STYLE` in `s5cmd --help`. The GitLab image already includes
-the [terryrankine v2.4.2 fork](https://github.com/terryrankine/s5cmd/releases/tag/v2.4.2)
-with this option.
+Both CI images include the [terryrankine v2.4.2 fork](https://github.com/terryrankine/s5cmd/releases/tag/v2.4.2)
+of `s5cmd`. For a custom image, check that `s5cmd --help` lists
+`S3_ADDRESSING_STYLE`.
 
 Set `S3_ADDRESSING_STYLE: virtual` in the GitHub Action step's `env` or
 in the GitLab publishing job's `variables`. The GitLab example below
@@ -308,15 +305,26 @@ pipeline finishes later. Pipeline IDs appear as text in this local demo.
 
 ## Docker and tests
 
-The [GitLab pipeline](../.gitlab-ci-cov.yaml) builds one [image](../Dockerfile)
-for Pages and S3 on Linux amd64 and arm64. It publishes the full commit SHA
-as the image tag on `master`, `release/*` branches and version tags, then
-tests the image before publishing the components to the catalog.
+[GitHub Actions](../.github/workflows/test-actions.yml) and [GitLab CI](../.gitlab-ci-cov.yaml)
+build the same [Dockerfile](../Dockerfile) for Linux amd64 and arm64.
+Both publish full commit SHA tags for `master`, `release/*` branches and
+version tags.
 
-To use a mirror, set the component's `image` input to the full mirrored image
-reference, including the matching tag. Custom images should derive from this
-image and preserve `coverage-pages-indexer` on `PATH` and the S3 publisher
-at `$COVERAGE_INDEXER_DIR/scripts/publish_s3.sh`.
+| Publisher | Default image |
+| --- | --- |
+| GitHub Action | `ghcr.io/aleksandr-kotlyar/coverage-history:<action-ref>` |
+| GitLab component | `registry.gitlab.com/aleksandr-kotlyar/coverage-history:<component-sha>` |
+
+On GitHub use a published SHA, version tag or `master`. The composite
+Action runs Docker on the runner. Pages caching, artifact upload and
+deployment stay on the runner. The workspace is mounted at the same path
+inside the container. Store the report, HTML and executable `diff-script`
+there. A script that needs additional tools can use a derived image.
+
+Both platforms accept an optional `image` input with a full image reference
+for a trusted mirror or derivative. For local Actions (`uses: ./`), set
+`image` to the image you built. Custom images should inherit the matching
+publisher version and keep its commands and scripts in place.
 
 For local use, build from the repository root and run from the directory
 containing the artifacts. The default Pages

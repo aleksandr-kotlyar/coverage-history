@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The GitHub Action and the `actions/pages` and `actions/s3` entry points
+  run the publisher from GHCR. Use a Linux runner with Docker and remove
+  manual LCOV and `s5cmd` setup. Set `image` for mirrors or extra tools.
 - GitLab Pages and S3 components now use a shared image with the publisher,
   Git, LCOV and `s5cmd`. Remove `indexer-project` and any LCOV setup.
   Omit `image` or point it to a mirror or derivative of the bundled image.

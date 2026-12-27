@@ -2,13 +2,16 @@
 # The ref belongs to the action. GITHUB_SHA belongs to the caller's repository.
 set -eu
 image=${COVERAGE_IMAGE:-}
+pull=missing
 if [ -z "$image" ]; then
     : "${COVERAGE_ACTION_REF:?Set the image input when using a local action}"
     image="ghcr.io/aleksandr-kotlyar/coverage-history:$COVERAGE_ACTION_REF"
+    # A self-hosted runner may still have the previous master image.
+    if [ "$COVERAGE_ACTION_REF" = master ]; then pull=always; fi
 fi
 
 # Keep absolute LCOV paths valid and leave generated files owned by the runner.
-set -- docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+set -- docker run --rm --pull "$pull" --user "$(id -u):$(id -g)" -e HOME=/tmp \
     -v "$PWD:$PWD" -w "$PWD" \
     -e GITHUB_REPOSITORY -e GITHUB_SERVER_URL -e GITHUB_HEAD_REF -e GITHUB_REF_NAME -e GITHUB_RUN_ID \
     -e CI_DEFAULT_BRANCH -e CI_COMMIT_SHA -e COVERAGE_BRANCH -e COVERAGE_LAYOUT \

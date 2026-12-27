@@ -81,15 +81,20 @@ default branch. For branch comparisons, also publish the trusted branches
 you want to track. Keep secrets away from untrusted code and restrict
 access to reports that contain source code.
 
-The GitHub examples use [v0.4.0][gh-release]. The GitLab examples use
-`master`. For reproducible builds, pin a commit with a published image.
+The examples use `master`. For reproducible builds, pin a full commit SHA
+with a [published image][docker] in the corresponding registry.
 
 ## GitHub Action
 
 Upload the contents of `build/` as an artifact named `unit` in the test job.
 Add the publishing job under `jobs` in the same workflow. Both examples use
-the [same Action](action.yml). The default destination is `s3`. Skip the
-LCOV installation step for XML, JSON or text reports.
+the [same Action](action.yml). The default destination is `s3`.
+
+Use a Linux runner with Docker, such as `ubuntu-latest`. The Action runs
+the publisher from [GHCR][gh-image] with Python, Git, LCOV and `s5cmd`
+included. Keep report files and custom scripts in the workspace.
+When upgrading from [v0.4.0][gh-release], remove the LCOV and `s5cmd`
+installation steps once you switch to the containerized Action.
 
 Set [concurrency][gh-queue] on the publishing job in every workflow that
 writes to the same destination. Use one group across all branches.
@@ -129,9 +134,8 @@ publish-pages:
       with:
         name: unit
         path: build
-    - run: sudo apt-get update -qq && sudo apt-get install -y lcov
     - id: coverage
-      uses: aleksandr-kotlyar/coverage-history@v0.4.0
+      uses: aleksandr-kotlyar/coverage-history@master
       with:
         destination: pages
         report-file: build/coverage.info
@@ -172,11 +176,7 @@ publish-s3:
       with:
         name: unit
         path: build
-    - run: sudo apt-get update -qq && sudo apt-get install -y lcov
-    - run: |
-        go install github.com/peak/s5cmd/v2@v2.3.0
-        echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-    - uses: aleksandr-kotlyar/coverage-history@v0.4.0
+    - uses: aleksandr-kotlyar/coverage-history@master
       with:
         destination: s3
         report-file: build/coverage.info
@@ -276,6 +276,7 @@ contact [Aleksandr Kotlyar](https://github.com/aleksandr-kotlyar).
 [inputs]: docs/reference.md#report-inputs
 [apps]: docs/reference.md#multiple-apps
 [diffs]: docs/reference.md#comparisons
+[gh-image]: https://github.com/aleksandr-kotlyar/coverage-history/pkgs/container/coverage-history
 [gh-release]: https://github.com/aleksandr-kotlyar/coverage-history/releases/tag/v0.4.0
 [pages-source]: https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages
 [gh-cache]: https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache
