@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_indexer import S3_TARGET, ci_env, run_indexer, s3_env, write_report
+from test_indexer import seed_state, S3_TARGET, ci_env, run_indexer, s3_env, write_report
 
 
 class ReportLinksTest(unittest.TestCase):
@@ -34,8 +34,7 @@ class ReportLinksTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         site = self.root / "public"
         if layout == "s3":
-            shutil.copytree(site / "manifests/runs", self.root / ".coverage-state/manifests/runs",
-                            dirs_exist_ok=True)
+            seed_state(self.root, self.root)
             return site
         return site / target["app"]
 

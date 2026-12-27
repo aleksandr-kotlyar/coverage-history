@@ -1,7 +1,6 @@
 #!/bin/sh
-# Publishes a coverage report to S3 for the .coverage_publish_s3 CI template, the same way
-# the Allure jobs do it: with s5cmd. Downloads the metadata of previous runs, runs the
-# indexer and uploads the run in the order of its plan. Never deletes stored objects.
+# The indexer reads the S3 history and builds the upload plan.
+# Publish it in order with s5cmd, without deleting stored objects.
 #
 # The job log gets neither the bucket, nor the storage endpoint, nor the keys, nor any other
 # address: they come from variables and from the s3cfg file, and the output of s5cmd is
@@ -46,7 +45,6 @@ done
 state_dir="$(mktemp -d)"
 trap 'rm -f "$state_dir/input"' EXIT
 export COVERAGE_STATE_DIR="$state_dir"
-mkdir -p "$state_dir/manifests/runs"
 
 # In merge request pipelines CI_COMMIT_REF_NAME is refs/merge-requests/<iid>/head.
 COVERAGE_BRANCH="${COVERAGE_BRANCH:-${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-${CI_COMMIT_REF_NAME:-unknown}}}"
@@ -86,14 +84,10 @@ case "$(s3cfg_value use_https)" in
     False|false|no|No|0) scheme=http ;;
 esac
 
-# Runs s5cmd without showing or storing its output: it can name the bucket, the endpoint, the
-# keys or any other address. The error text stays in the shell variable s5cmd_error until the
-# next call, the exit code in s5cmd_status. The job log gets a fixed name of the operation
-# and the exit code, nothing more.
+# Never forward storage diagnostics, which may contain the endpoint and keys.
 run_s5cmd() {
-    s5cmd_error=""
     s5cmd_status=0
-    s5cmd_error="$(s5cmd --endpoint-url "$scheme://$host_base" "$@" 2>&1 1>/dev/null)" || s5cmd_status=$?
+    s5cmd --endpoint-url "$scheme://$host_base" "$@" >/dev/null 2>&1 || s5cmd_status=$?
 }
 
 report_s5cmd() {
@@ -103,27 +97,6 @@ report_s5cmd() {
         echo "$1: failed, s5cmd exit code $s5cmd_status" >&2
     fi
 }
-
-runs_prefix="$COVERAGE_S3_PREFIX/$COVERAGE_PROJECT/$COVERAGE_SERVICE/manifests/runs"
-# s5cmd exits with code 1 both for an empty prefix ("no object found") and for a failed
-# listing (an API error). Only the first one is the first run of the service; any other
-# message stops the job, otherwise the run would be published without history and could
-# roll latest/ back.
-run_s5cmd ls "s3://$COVERAGE_BUCKET/$runs_prefix/"
-case "$s5cmd_error" in
-    *"no object found"*) has_previous_runs=false ;;
-    *) has_previous_runs=true ;;
-esac
-s5cmd_error=""
-if [ "$has_previous_runs" = false ]; then
-    echo "No previous run metadata, this is the first published run of the service."
-else
-    report_s5cmd "Listing of the metadata of earlier runs"
-    [ "$s5cmd_status" -eq 0 ] || fail "cannot list the metadata of earlier runs, the job stops to keep the published history and latest intact"
-    run_s5cmd cp --sp "s3://$COVERAGE_BUCKET/$runs_prefix/*" "$state_dir/manifests/runs/"
-    report_s5cmd "Download of the metadata of earlier runs"
-    [ "$s5cmd_status" -eq 0 ] || fail "cannot download the metadata of earlier runs, the job stops to keep the published history and latest intact"
-fi
 
 COVERAGE_S3_ENDPOINT="$scheme://$host_base" "$PYTHON" "$COVERAGE_INDEXER_DIR/indexer.py"
 [ -s "$state_dir/publish.paths" ] || fail "indexer did not write $state_dir/publish.paths"

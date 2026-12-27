@@ -43,8 +43,8 @@ jobs:
             host_base = storage.invalid
       - name: Check the JaCoCo percentage and supplied HTML
         run: |
-          grep -F '"coverage": 60.0' public/manifests/index.json
-          test -f public/branches/*/runs/*/html/index.html
+          grep -F '"coverage": 60.0' public/index.html
+          test -f public/branches/*/*/html/index.html
       - name: Publish another service with an explicit S3 destination
         uses: ./
         env: *storage
@@ -59,7 +59,7 @@ jobs:
           manifest=".pages-cache/manifests/${GITHUB_REPOSITORY##*/}.json"
           grep -F "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" "$manifest"
           grep -F '"coverage": 80.0' "$manifest"
-          grep -F '"coverage": 66.67' public/manifests/index.json
+          grep -F '"coverage": 66.67' public/index.html
           grep -F "s3://test-bucket/coverage/$GITHUB_REPOSITORY/unit/index.html" "$RUNNER_TEMP/calls"
           grep -F "s3://test-bucket/coverage/$GITHUB_REPOSITORY/integration/index.html" "$RUNNER_TEMP/calls"
           if grep -F '/inputs/' "$RUNNER_TEMP/calls"; then exit 1; fi

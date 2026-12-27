@@ -6,7 +6,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import diff_reports
@@ -50,27 +49,128 @@ def read_s3_context() -> dict:
     return context
 
 
-def load_previous_runs(state_dir: Path) -> list:
-    # Run metadata downloaded from storage before the job: manifests/runs/<run-key>.json.
-    runs_dir = state_dir / "manifests" / "runs"
-    records = []
-    if not runs_dir.is_dir():
-        return records
-    for path in sorted(runs_dir.glob("*.json")):
+# Keep only the fields needed for navigation, comparisons and rebuilding the tables.
+# In particular, never import URLs or object paths from old reports.
+INDEX_FIELDS = (
+    "branch", "branch_key", "run_key", "pipeline_id", "commit_sha", "commit_short_sha",
+    "created_at", "coverage", "has_report", "has_diff_input", "diff_pipelines", "diff_bases",
+    "prev", "diff", "prev_pipeline", "prev_commit", "legacy",
+)
+
+
+def index_record(row):
+    record = {field: row[field] for field in INDEX_FIELDS if field in row}
+    if (not isinstance(record.get("branch"), str) or not record["branch"]
+            or record.get("branch_key") != branch_key(record["branch"])
+            or not history.PIPELINE_ID_RE.fullmatch(str(record.get("pipeline_id", "")))
+            or not SHORT_SHA_RE.fullmatch(record.get("commit_short_sha", ""))
+            or record.get("run_key") != f"{record['pipeline_id']}-{record['commit_short_sha']}"
+            or not isinstance(record.get("coverage"), (int, float))):
+        fail("invalid coverage history record, refusing to overwrite the indexes")
+    return record
+
+
+def read_index(context, root, relative, field):
+    """Return rows, None for a missing object, or [] for a pre-migration page."""
+    endpoint = os.environ.get("COVERAGE_S3_ENDPOINT")
+    if endpoint:
+        source = f"s3://{os.environ['COVERAGE_BUCKET']}/{root}/{relative}"
+        result = subprocess.run(["s5cmd", "--endpoint-url", endpoint, "cat", source], capture_output=True)
+        if result.returncode:
+            if f"given object {source} not found".encode() in result.stderr:
+                return None
+            fail(f"cannot download {relative}, s5cmd exit code {result.returncode}")
+        page = result.stdout
+    else:
+        path = context["state_dir"] / relative
+        if not path.is_file():
+            return None
+        page = path.read_bytes()
+
+    _, tag, rest = page.partition(render.S3_DATA_TAG.encode())
+    table = b"summary-table" if field == "branches" else b"history-table"
+    if (not tag and b'id="coverage-data"' not in page and b'<table id="' + table + b'">' in page
+            and page.rstrip().endswith(b"</body></html>")):
+        return []  # Dashboard from before embedded history.
+    payload, end, _ = rest.partition(b"</script>")
+    try:
+        data = json.loads(payload)
+        if (not end or data["project"] != context["project"] or data["service"] != context["service"]
+                or not isinstance(data[field], list) or not data[field]):
+            raise ValueError
+        rows = [index_record(row) for row in data[field]]
+        if field == "runs" and any(f"branches/{row['branch_key']}/index.html" != relative for row in rows):
+            raise ValueError
+        return rows
+    except (ValueError, KeyError, TypeError):
+        fail(f"invalid coverage history in {relative}, refusing to overwrite the indexes")
+
+
+def recover_branches(context, root, legacy):
+    """Bootstrap a service, recover a missing dashboard or resume an interrupted migration."""
+    endpoint = os.environ.get("COVERAGE_S3_ENDPOINT")
+    if endpoint:
+        prefix = f"s3://{os.environ['COVERAGE_BUCKET']}/{root}/branches/"
+        result = subprocess.run(["s5cmd", "--endpoint-url", endpoint, "--json", "ls", prefix], capture_output=True)
+        if result.returncode:
+            if b"no object found" in result.stderr:
+                if legacy:
+                    return legacy_histories(context, root)
+                print("No previous run metadata, this is the first published run of the service.")
+                return {}
+            fail(f"cannot list branches, s5cmd exit code {result.returncode}")
         try:
-            record = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            print(f"WARNING: skip run metadata {path}: {exc}", file=sys.stderr)
-            continue
-        if not isinstance(record, dict) or not record.get("run_key") or not record.get("branch"):
-            print(f"WARNING: skip run metadata {path}: 'branch' and 'run_key' are required", file=sys.stderr)
-            continue
-        records.append(record)
-    return records
+            keys = {json.loads(line)["key"].removeprefix(prefix).split("/")[0] for line in result.stdout.splitlines()}
+        except (ValueError, KeyError, TypeError):
+            fail("cannot read the branch listing")
+    else:
+        keys = {path.parent.name for path in context["state_dir"].glob("branches/*/index.html")}
+        legacy = legacy or (not keys and (context["state_dir"] / "manifests/runs").is_dir())
+
+    branches = {}
+    for key in sorted(keys):
+        if not re.fullmatch(r"[a-z0-9-]+-[0-9a-f]{8}", key):
+            fail("invalid branch key in storage")
+        rows = read_index(context, root, f"branches/{key}/index.html", "runs")
+        if rows is None:
+            continue  # An interrupted initial upload may have only the report.
+        if rows:
+            branches[rows[0]["branch"]] = rows
+        else:
+            legacy = True
+    # A previous attempt may already have published this branch before the
+    # service page failed. Its embedded history takes precedence over old files.
+    if legacy:
+        return {**legacy_histories(context, root), **branches}
+    return branches
 
 
-def record_branch_key(record: dict) -> str:
-    return record.get("branch_key") or branch_key(record["branch"])
+def legacy_histories(context, root):
+    """Import the old per-run records once, before the first embedded service index."""
+    directory = context["state_dir"] / "manifests" / "runs"
+    endpoint = os.environ.get("COVERAGE_S3_ENDPOINT")
+    if endpoint:
+        cmd = ["s5cmd", "--endpoint-url", endpoint]
+        source = f"s3://{os.environ['COVERAGE_BUCKET']}/{root}/manifests/runs/"
+        directory.mkdir(parents=True, exist_ok=True)
+        result = subprocess.run([*cmd, "cp", "--sp", source + "*", f"{directory}/"],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if result.returncode:
+            fail(f"cannot download legacy history, s5cmd exit code {result.returncode}")
+        print("Downloaded legacy history for migration.")
+
+    records = []
+    for path in directory.glob("*.json"):
+        try:
+            row = json.loads(path.read_bytes())
+            if row["project"] != context["project"] or row["service"] != context["service"]:
+                continue
+            records.append(index_record(dict(row, legacy=True)))
+        except (ValueError, KeyError, TypeError):
+            fail("invalid legacy coverage history, refusing to overwrite the indexes")
+    if not records:
+        fail("missing legacy history, refusing to overwrite the indexes")
+    return dict(history.branch_histories(records))
 
 
 def pipeline_base_url(pipeline_id: str) -> str:
@@ -84,18 +184,10 @@ def pipeline_base_url(pipeline_id: str) -> str:
     return match.group(1) if match else ""
 
 
-def strip_diff(record: dict) -> dict:
-    # Derived manifests get neither the diff helpers nor URLs that metadata of earlier runs
-    # may still carry: the storage keeps relative paths only.
-    return {
-        k: v for k, v in record.items() if k not in ("prev", "diff", "prev_commit", "prev_pipeline") and not k.endswith("_url")
-    }
-
-
 def run_record(context: dict, ci: dict, target: dict, coverage) -> dict:
     key = branch_key(ci["branch"])
     run_key = f"{ci['pipeline_id']}-{ci['short']}"
-    run_root = f"{context['prefix']}/{context['project']}/{context['service']}/branches/{key}/runs/{run_key}"
+    run_root = f"{context['prefix']}/{context['project']}/{context['service']}/branches/{key}/{run_key}"
     # No URLs: the metadata is published to the storage, pipeline and commit stay identifiable
     # by their ids.
     return {
@@ -144,8 +236,25 @@ def run(coverage_targets, ci):
     root = f"{context['prefix']}/{context['project']}/{context['service']}"
     public = context["public_dir"]
 
-    # Immutable run data: the HTML report, the run summary and the run metadata.
-    run_dir = public / "branches" / key / "runs" / run_key
+    state = context["state_dir"]
+    branch = ci["branch"]
+    latest_rows = read_index(context, root, "index.html", "branches")
+    migrated = {}
+    if not latest_rows:
+        migrated = recover_branches(context, root, legacy=latest_rows == [])
+        previous = migrated.pop(branch, [])
+        latest_rows = [rows[0] for rows in migrated.values()]
+    else:
+        previous = read_index(context, root, f"branches/{key}/index.html", "runs")
+        known = next((row for row in latest_rows if row["branch"] == branch), None)
+        if previous == [] or (known and not any(row["run_key"] == known["run_key"] for row in previous or [])):
+            fail("missing branch history, refusing to overwrite the indexes")
+        previous = previous or []
+        latest_rows = [row for row in latest_rows if row["branch"] != branch]
+    previous = [row for row in previous if row["run_key"] != run_key]
+
+    # Each run has its own report, summary and optional comparisons.
+    run_dir = public / "branches" / key / run_key
     shutil.rmtree(run_dir, ignore_errors=True)
     run_dir.mkdir(parents=True)
     current_file = diff_reports.input_file(target)
@@ -153,13 +262,6 @@ def run(coverage_targets, ci):
         record["report_path"] = None
         record["has_report"] = False
 
-    state = context["state_dir"]
-    runs = [
-        r for r in load_previous_runs(state)
-        if r["run_key"] != run_key
-        and r.get("project") == context["project"]
-        and r.get("service") == context["service"]
-    ]
     if current_file:
         state.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(current_file, state / "input")
@@ -181,53 +283,31 @@ def run(coverage_targets, ci):
         )
         return result.returncode == 0 and path.is_file()
 
-    diff_reports.publish(target, record, runs, ci, run_dir, current_file, restore)
+    diff_reports.publish(target, record, previous + latest_rows, ci, run_dir, current_file, restore)
     render.theme_reports(run_dir)
     write_json(run_dir / "coverage-summary.json", record)
     (run_dir / "index.html").write_text(render.s3_run(target["name"], record), encoding="utf-8")
-    write_json(public / "manifests" / "runs" / f"{run_key}.json", record)
-    runs.append(record)
     pipeline_base = pipeline_base_url(ci["pipeline_id"])
-
-    # The branch page follows the raw name, even if an older run used another storage key.
-    branch_history = history.annotate_history(r for r in runs if r["branch"] == ci["branch"])
+    branch_history = history.annotate_history([*previous, index_record(record)])
     newest = branch_history[0]
-    (public / "branches" / key / "index.html").write_text(
-        render.s3_branch(target["name"], ci["branch"], branch_history, pipeline_base), encoding="utf-8"
-    )
-    write_json(
-        public / "manifests" / "branches" / f"{key}.json",
-        {
-            "project": context["project"],
-            "service": context["service"],
-            "default_branch": ci["default_branch"],
-            "branch": ci["branch"],
-            "branch_slug": record["branch_slug"],
-            "branch_key": key,
-            "runs": [strip_diff(r) for r in branch_history],
-        },
-    )
+    latest_rows.append(newest)
+    latest_rows.sort(key=lambda row: row["branch"])
 
-    # Everything below is derived from all known runs and rewritten on every publish.
-    histories = history.branch_histories(runs, key=record_branch_key)
-    latest_rows = history.latest_runs(histories)
-    branches = [dict(strip_diff(row), latest_run_key=row["run_key"]) for row in latest_rows]
-    branches.sort(key=lambda x: x.get("branch", ""))
-    (public / "index.html").write_text(
-        render.s3_summary(target["name"], latest_rows, ci["default_branch"], pipeline_base), encoding="utf-8"
-    )
-    write_json(
-        public / "manifests" / "index.json",
-        {
-            "project": context["project"],
-            "service": context["service"],
-            "default_branch": ci["default_branch"],
-            "generated_by_run": run_key,
-            "branches": branches,
-        },
-    )
+    # Normally only the current branch changes. Upgrade all old branch pages before
+    # switching the service index so subsequent jobs need only two objects.
+    common = {"project": context["project"], "service": context["service"], "default_branch": ci["default_branch"]}
+    branch_pages = []
+    for name, rows in [*migrated.items(), (branch, branch_history)]:
+        branch_id = branch_key(name)
+        page = f"branches/{branch_id}/index.html"
+        (public / page).parent.mkdir(parents=True, exist_ok=True)
+        data = dict(common, branch=name, branch_key=branch_id, runs=rows)
+        (public / page).write_text(render.s3_branch(target["name"], data, pipeline_base), encoding="utf-8")
+        branch_pages.append(page)
+    service = dict(common, branches=latest_rows)
+    (public / "index.html").write_text(render.s3_summary(target["name"], service, pipeline_base), encoding="utf-8")
 
-    # Last writer wins for latest/, unless a newer run of the same branch is already published.
+    # A late run fills a gap in history without moving the latest redirect backwards.
     update_latest = history.pipeline_order(record) >= history.pipeline_order(newest)
     latest_dir = public / "branches" / key / "latest"
     shutil.rmtree(latest_dir, ignore_errors=True)
@@ -236,15 +316,9 @@ def run(coverage_targets, ci):
         (latest_dir / "index.html").write_text(render.s3_latest(target["name"], record), encoding="utf-8")
 
     # Upload plan for scripts/publish_s3.sh, one "<local path> <storage key>" per line.
-    # The run data goes first so that latest/ and the manifests never reference a missing report.
-    plan = [
-        (f"branches/{key}/runs/{run_key}/", f"{root}/branches/{key}/runs/{run_key}/"),
-        (f"manifests/runs/{run_key}.json", f"{root}/manifests/runs/{run_key}.json"),
-        (f"branches/{key}/index.html", f"{root}/branches/{key}/index.html"),
-        (f"manifests/branches/{key}.json", f"{root}/manifests/branches/{key}.json"),
-        ("index.html", f"{root}/index.html"),
-        ("manifests/index.json", f"{root}/manifests/index.json"),
-    ]
+    # Upload reports before any index can link to them.
+    paths = [f"branches/{key}/{run_key}/", *branch_pages, "index.html"]
+    plan = [(path, f"{root}/{path}") for path in paths]
     if update_latest:
         plan.append((f"branches/{key}/latest/", f"{root}/branches/{key}/latest/"))
 

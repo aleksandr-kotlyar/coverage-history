@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 import render
-from test_indexer import S3_TARGET, ci_env, run_indexer, s3_env, write_report
+from test_indexer import seed_state, S3_TARGET, ci_env, run_indexer, s3_env, write_report
 
 
 class ThemeTest(unittest.TestCase):
@@ -69,8 +69,7 @@ class ThemeTest(unittest.TestCase):
                                            COVERAGE_TARGETS=json.dumps([target])))
             self.assertEqual(result.returncode, 0, result.stderr)
             if layout == "s3":
-                shutil.copytree(site / "manifests/runs", root / ".coverage-state/manifests/runs",
-                                dirs_exist_ok=True)
+                seed_state(root, root)
 
         dashboards = [site / "index.html"]
         if layout == "pages":
@@ -81,7 +80,7 @@ class ThemeTest(unittest.TestCase):
             self.assertEqual(cached.read_bytes(), original)
             self.assertIn(b"data-coverage-report", (site / "main/10/index.html").read_bytes())
         else:
-            run = next(site.glob("branches/*/runs/11-*"))
+            run = next(site.glob("branches/*/11-*"))
             reports = run / "html"
             dashboards.append(run / "index.html")
         dashboards.append(next(site.glob("branches/*/index.html")))

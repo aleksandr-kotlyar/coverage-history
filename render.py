@@ -1,6 +1,7 @@
 """Standalone HTML pages for GitLab Pages and S3 coverage reports."""
 
 import html
+import json
 import stat
 from datetime import datetime, timezone
 from html.parser import HTMLParser
@@ -264,8 +265,13 @@ def fmt_run_date(value) -> str:
     return created.strftime("%Y-%m-%d %H:%M:%S")
 
 
-def render_table_page(title: str, nav_links, intro: str, table_id: str, header: str, rows_html: str) -> str:
+S3_DATA_TAG = '<script type="application/json" id="coverage-data">'
+
+
+def render_table_page(title: str, nav_links, intro: str, table_id: str, header: str, rows_html: str, data: dict) -> str:
     nav = "".join(f'<a class="btn" href="{href}">{html.escape(label)}</a>' for label, href in nav_links)
+    # A branch name can contain a closing script tag, even in a non-executable script.
+    payload = json.dumps(data, allow_nan=False).replace("<", r"\u003c")
     return f"""{page_start(title, read_asset("s3.css"))}
 <div class="nav">{nav}</div>
 <p class="muted">{intro}</p>
@@ -275,7 +281,12 @@ def render_table_page(title: str, nav_links, intro: str, table_id: str, header: 
 <script>
 {table_sort_script(table_id)}
 </script>
+{S3_DATA_TAG}{payload}</script>
 </body></html>"""
+
+
+def s3_run_path(row):
+    return ("runs/" if row.get("legacy") else "") + row["run_key"]
 
 
 def s3_run_cells(row, run_dir: str, pipeline_base: str) -> str:
@@ -294,13 +305,14 @@ def s3_run_cells(row, run_dir: str, pipeline_base: str) -> str:
     )
 
 
-def s3_summary(name: str, rows, default_branch: str, pipeline_base: str) -> str:
+def s3_summary(name: str, data: dict, pipeline_base: str) -> str:
+    rows, default_branch = data["branches"], data["default_branch"]
     default, comparisons = history.compare_with_default(rows, default_branch)
     default_cell = fmt_default_run(default)
     lines = []
     for r, vs_default in comparisons:
         branch_dir = f"branches/{r['branch_key']}"
-        run_dir = f"{branch_dir}/runs/{r['run_key']}"
+        run_dir = f"{branch_dir}/{s3_run_path(r)}"
         lines.append(
             "<tr>"
             + link_cell(f"{branch_dir}/index.html", r["branch"])
@@ -324,14 +336,16 @@ def s3_summary(name: str, rows, default_branch: str, pipeline_base: str) -> str:
         "summary-table",
         header,
         body,
+        data,
     )
 
 
-def s3_branch(name: str, branch: str, rows, pipeline_base: str) -> str:
+def s3_branch(name: str, data: dict, pipeline_base: str) -> str:
+    branch, rows = data["branch"], data["runs"]
     nav = [("Back to Summary", "../../index.html")]
-    if rows and rows[0].get("report_path"):
+    if rows and rows[0].get("has_report", True):
         nav.append(("Latest report", "latest/index.html"))
-    lines = ["<tr>" + s3_run_cells(r, f"runs/{r['run_key']}", pipeline_base) + "</tr>" for r in rows]
+    lines = ["<tr>" + s3_run_cells(r, s3_run_path(r), pipeline_base) + "</tr>" for r in rows]
     header = (
         '<th class="sortable" data-sort-type="string">Run Date (UTC)</th>'
         "<th>Commit</th><th>Pipeline</th><th>Coverage</th><th>Prev</th><th>Diff</th>"
@@ -344,6 +358,7 @@ def s3_branch(name: str, branch: str, rows, pipeline_base: str) -> str:
         "history-table",
         header,
         body,
+        data,
     )
 
 
@@ -359,7 +374,7 @@ def s3_run(name: str, record: dict) -> str:
     )
     rows = "".join(f"<tr><th>{label}</th><td>{value}</td></tr>" for label, value in fields)
     return f"""{page_start(title)}
-<div class="nav">{report}<a class="btn" href="../../index.html">Branch history</a><a class="btn" href="../../../../index.html">{html.escape(name)} coverage</a></div>
+<div class="nav">{report}<a class="btn" href="../index.html">Branch history</a><a class="btn" href="../../../index.html">{html.escape(name)} coverage</a></div>
 <div class="table-scroll"><table><tbody>
 {rows}
 </tbody></table></div></div>
@@ -369,7 +384,7 @@ def s3_run(name: str, record: dict) -> str:
 def s3_latest(name: str, record: dict) -> str:
     # Storage keeps one copy of the report per run, so the stable latest link is a redirect page.
     # A summary-only run must not leave the previous report at the stable URL.
-    report_href = f"../runs/{record['run_key']}/html/index.html" if record["report_path"] else "../index.html"
+    report_href = f"../{record['run_key']}/html/index.html" if record["report_path"] else "../index.html"
     label = "Open coverage report" if record["report_path"] else "Branch history"
     title = f"{name} latest coverage: {record['branch']}"
     return f"""<!doctype html>

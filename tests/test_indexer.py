@@ -60,16 +60,25 @@ PAGES_BRANCH = "feature/x & y"
 
 S5CMD_STUB = """\
 #!/bin/sh
-# Test double for s5cmd 2.3.0. Logs every call and emulates "ls" and "cp" over a local
+# Test double for s5cmd 2.3.0. Logs every call and emulates "cat", "ls" and "cp" over a local
 # directory with the behaviour of the real CLI: an empty prefix is reported with code 1
 # and "no object found", an API failure with code 1. Every error line also names the keys
 # and a foreign address, as an unhappy storage could: none of it may reach the job log.
 echo "$*" >> "$S5CMD_STUB_LOG"
 [ -f "$S5CMD_STUB_ENV" ] || printf 'access_len=%s secret_len=%s region=%s\\n' "${#AWS_ACCESS_KEY_ID}" "${#AWS_SECRET_ACCESS_KEY}" "${AWS_REGION:-}" > "$S5CMD_STUB_ENV"
 [ "$1" = "--endpoint-url" ] && shift 2
+[ "$1" = "--json" ] && shift
 command_name="$1"
 shift
 case "$command_name" in
+  cat)
+    key=$(printf %s "$1" | sed "s|^s3://[^/]*/||")
+    if [ ! -f "$S5CMD_STUB_BUCKET/$key" ]; then
+      echo "ERROR: given object $1 not found" >&2
+      exit 1
+    fi
+    cat "$S5CMD_STUB_BUCKET/$key"
+    ;;
   ls)
     if [ -n "${S5CMD_STUB_FAIL_LS:-}" ]; then
       echo "ERROR \\"ls $1\\": AccessDenied: $AWS_ACCESS_KEY_ID $AWS_SECRET_ACCESS_KEY __FOREIGN_URL__ status code: 403, request id: , host id:" >&2
@@ -220,11 +229,22 @@ def publish_run(base, name, lines="84.32%", **ci_overrides):
     return workspace
 
 
-def seed_state(workspace, published_workspace, run_key):
-    """Imitates the download of an already published run metadata before the job."""
-    target = workspace / ".coverage-state" / "manifests" / "runs" / f"{run_key}.json"
-    target.parent.mkdir(parents=True)
-    shutil.copy(published_workspace / "public" / "manifests" / "runs" / f"{run_key}.json", target)
+def seed_state(workspace, published_workspace):
+    """Keep only the service dashboard and branch indexes between publications."""
+    site = published_workspace / "public"
+    state = workspace / ".coverage-state"
+    for page in [site / "index.html", *site.glob("branches/*/index.html")]:
+        target = state / page.relative_to(site)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(page, target)
+
+
+def embedded_data(page):
+    return json.loads(page.split('<script type="application/json" id="coverage-data">')[1].split('</script>')[0])
+
+
+def read_index(path):
+    return embedded_data(path.read_text(encoding="utf-8"))
 
 
 def read_json(path):
@@ -461,20 +481,20 @@ class S3LayoutTest(WorkspaceTestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         summary = (workspace / "public/index.html").read_text()
-        self.assertIn(f"runs/{RUN_KEY}/html/index.html", summary)
+        self.assertIn(f"{RUN_KEY}/html/index.html", summary)
         self.assertNotIn("diff-cover-", summary)
 
     def test_first_run_creates_the_tree_of_the_ticket(self):
-        """The s3 layout publishes a run under branches/<branch-key>/runs/<run-key>/.
+        """The s3 layout publishes a run under branches/<branch-key>/<run-key>/.
 
         Steps
         1. Run the indexer for a first run of the branch.
         Expected result: service index, branch page, latest link, run page, run summary,
-        HTML report, run metadata, branch manifest and service manifest exist.
+        and HTML report exist without separate history manifests.
         """
         workspace = publish_run(self.base, "first")
         public = workspace / "public"
-        run_dir = public / "branches" / BRANCH_KEY / "runs" / RUN_KEY
+        run_dir = public / "branches" / BRANCH_KEY / RUN_KEY
 
         self.assertTrue((public / "index.html").is_file())
         self.assertTrue((public / "branches" / BRANCH_KEY / "index.html").is_file())
@@ -483,12 +503,11 @@ class S3LayoutTest(WorkspaceTestCase):
         self.assertTrue((run_dir / "coverage-summary.json").is_file())
         self.assertTrue((run_dir / "html" / "index.html").is_file())
         self.assertTrue((run_dir / "html" / "index.css").is_file())
-        self.assertTrue((public / "manifests" / "index.json").is_file())
-        self.assertTrue((public / "manifests" / "branches" / f"{BRANCH_KEY}.json").is_file())
-        self.assertTrue((public / "manifests" / "runs" / f"{RUN_KEY}.json").is_file())
+        self.assertFalse((public / "manifests").exists())
+        self.assertFalse((run_dir.parent / "runs").exists())
 
     def test_run_metadata_describes_the_run(self):
-        """manifests/runs/<run-key>.json is the source of history and carries the ticket fields.
+        """coverage-summary.json describes the individual run.
 
         Steps
         1. Run the indexer once.
@@ -498,7 +517,7 @@ class S3LayoutTest(WorkspaceTestCase):
         """
         workspace = publish_run(self.base, "run")
 
-        record = read_json(workspace / "public" / "manifests" / "runs" / f"{RUN_KEY}.json")
+        record = read_json(workspace / "public/branches" / BRANCH_KEY / RUN_KEY / "coverage-summary.json")
 
         self.assertEqual(record["project"], PROJECT)
         self.assertEqual(record["service"], "dsp")
@@ -510,24 +529,24 @@ class S3LayoutTest(WorkspaceTestCase):
         self.assertEqual(record["created_at"], "2026-05-14T15:42:48+03:00")
         self.assertEqual(record["coverage"], 84.32)
         self.assertEqual(record["run_key"], RUN_KEY)
-        self.assertEqual(record["report_path"], f"{SERVICE_ROOT}/branches/{BRANCH_KEY}/runs/{RUN_KEY}/html/index.html")
+        self.assertEqual(record["report_path"], f"{SERVICE_ROOT}/branches/{BRANCH_KEY}/{RUN_KEY}/html/index.html")
         self.assertNotIn("pipeline_url", record)
         self.assertNotIn("commit_url", record)
-        self.assertNotIn(LEAK, (workspace / "public" / "manifests" / "runs" / f"{RUN_KEY}.json").read_text(encoding="utf-8"))
+        self.assertNotIn(LEAK, json.dumps(record))
 
-    def test_branch_and_service_manifests_describe_the_run(self):
-        """The service manifest and the branch manifest list the run with its raw branch name.
+    def test_branch_and_service_indexes_describe_the_run(self):
+        """The service index and the branch index list the run with its raw branch name.
 
         Steps
         1. Run the indexer once.
-        2. Read manifests/branches/<branch-key>.json and manifests/index.json.
-        Expected result: both manifests name the raw branch and the run.
+        2. Read the JSON embedded in the branch and service dashboards.
+        Expected result: both indexes name the raw branch and the run.
         """
         workspace = publish_run(self.base, "run")
-        manifests = workspace / "public" / "manifests"
+        public = workspace / "public"
 
-        branch = read_json(manifests / "branches" / f"{BRANCH_KEY}.json")
-        service = read_json(manifests / "index.json")
+        branch = read_index(public / "branches" / BRANCH_KEY / "index.html")
+        service = read_index(public / "index.html")
 
         self.assertEqual(branch["branch"], BRANCH)
         self.assertEqual(branch["branch_key"], BRANCH_KEY)
@@ -539,7 +558,7 @@ class S3LayoutTest(WorkspaceTestCase):
         self.assertEqual(service["default_branch"], "master")
         self.assertEqual(len(service["branches"]), 1)
         self.assertEqual(service["branches"][0]["branch"], BRANCH)
-        self.assertEqual(service["branches"][0]["latest_run_key"], RUN_KEY)
+        self.assertEqual(service["branches"][0]["run_key"], RUN_KEY)
         self.assertEqual(service["branches"][0]["coverage"], 84.32)
 
     def test_upload_plan_starts_with_the_run_data_and_ends_with_latest(self):
@@ -548,21 +567,18 @@ class S3LayoutTest(WorkspaceTestCase):
         Steps
         1. Run the indexer once.
         2. Read .coverage-state/publish.paths.
-        Expected result: 7 lines "<local path> <storage key>"; the run directory is first,
+        Expected result: 4 lines "<local path> <storage key>"; the run directory is first,
         latest/ is last, so latest never points to a report that was not uploaded.
         """
         workspace = publish_run(self.base, "run")
 
         lines = read_plan(workspace)
 
-        self.assertEqual(len(lines), 7)
-        self.assertEqual(lines[0], f"public/branches/{BRANCH_KEY}/runs/{RUN_KEY}/ {SERVICE_ROOT}/branches/{BRANCH_KEY}/runs/{RUN_KEY}/")
-        self.assertEqual(lines[1], f"public/manifests/runs/{RUN_KEY}.json {SERVICE_ROOT}/manifests/runs/{RUN_KEY}.json")
-        self.assertEqual(lines[2], f"public/branches/{BRANCH_KEY}/index.html {SERVICE_ROOT}/branches/{BRANCH_KEY}/index.html")
-        self.assertEqual(lines[3], f"public/manifests/branches/{BRANCH_KEY}.json {SERVICE_ROOT}/manifests/branches/{BRANCH_KEY}.json")
-        self.assertEqual(lines[4], f"public/index.html {SERVICE_ROOT}/index.html")
-        self.assertEqual(lines[5], f"public/manifests/index.json {SERVICE_ROOT}/manifests/index.json")
-        self.assertEqual(lines[6], f"public/branches/{BRANCH_KEY}/latest/ {SERVICE_ROOT}/branches/{BRANCH_KEY}/latest/")
+        self.assertEqual(len(lines), 4)
+        self.assertEqual(lines[0], f"public/branches/{BRANCH_KEY}/{RUN_KEY}/ {SERVICE_ROOT}/branches/{BRANCH_KEY}/{RUN_KEY}/")
+        self.assertEqual(lines[1], f"public/branches/{BRANCH_KEY}/index.html {SERVICE_ROOT}/branches/{BRANCH_KEY}/index.html")
+        self.assertEqual(lines[2], f"public/index.html {SERVICE_ROOT}/index.html")
+        self.assertEqual(lines[3], f"public/branches/{BRANCH_KEY}/latest/ {SERVICE_ROOT}/branches/{BRANCH_KEY}/latest/")
 
     def test_template_and_publish_script_never_delete_objects(self):
         """Publication only adds or replaces objects of its own run.
@@ -587,18 +603,18 @@ class S3LayoutTest(WorkspaceTestCase):
         Steps
         1. Publish run 482991.
         2. Start workspace with its metadata and publish the same commit as pipeline 482992.
-        Expected result: runs/482992-a1b2c3d4 exists and the branch manifest lists both runs,
+        Expected result: 482992-a1b2c3d4 exists and the branch index lists both runs,
         newest first.
         """
         first = publish_run(self.base, "first")
         second = make_workspace(self.base, "second")
-        seed_state(second, first, RUN_KEY)
+        seed_state(second, first)
 
         result = run_indexer(second, s3_env(pipeline_id="482992"))
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue((second / "public" / "branches" / BRANCH_KEY / "runs" / "482992-a1b2c3d4" / "index.html").is_file())
-        branch = read_json(second / "public" / "manifests" / "branches" / f"{BRANCH_KEY}.json")
+        self.assertTrue((second / "public" / "branches" / BRANCH_KEY / "482992-a1b2c3d4" / "index.html").is_file())
+        branch = read_index(second / "public" / "branches" / BRANCH_KEY / "index.html")
         self.assertEqual([run["run_key"] for run in branch["runs"]], ["482992-a1b2c3d4", RUN_KEY])
 
     def test_repeated_run_of_the_same_pipeline_keeps_one_run(self):
@@ -607,15 +623,15 @@ class S3LayoutTest(WorkspaceTestCase):
         Steps
         1. Publish run 482991.
         2. Run the same pipeline again with the published metadata already in the state.
-        Expected result: the branch manifest still lists exactly one run.
+        Expected result: the branch index still lists exactly one run.
         """
         workspace = publish_run(self.base, "rerun")
-        seed_state(workspace, workspace, RUN_KEY)
+        seed_state(workspace, workspace)
 
         result = run_indexer(workspace, s3_env())
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        branch = read_json(workspace / "public" / "manifests" / "branches" / f"{BRANCH_KEY}.json")
+        branch = read_index(workspace / "public" / "branches" / BRANCH_KEY / "index.html")
         self.assertEqual(len(branch["runs"]), 1)
         self.assertEqual(branch["runs"][0]["run_key"], RUN_KEY)
 
@@ -630,15 +646,15 @@ class S3LayoutTest(WorkspaceTestCase):
         """
         newer = publish_run(self.base, "newer", pipeline_id="482992")
         older = make_workspace(self.base, "older")
-        seed_state(older, newer, "482992-a1b2c3d4")
+        seed_state(older, newer)
 
         result = run_indexer(older, s3_env())
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((older / "public" / "branches" / BRANCH_KEY / "latest").exists())
-        self.assertEqual(len(read_plan(older)), 6)
+        self.assertEqual(len(read_plan(older)), 3)
         self.assertNotIn(f"public/branches/{BRANCH_KEY}/latest/", "\n".join(read_plan(older)))
-        branch = read_json(older / "public" / "manifests" / "branches" / f"{BRANCH_KEY}.json")
+        branch = read_index(older / "public" / "branches" / BRANCH_KEY / "index.html")
         self.assertEqual([run["run_key"] for run in branch["runs"]], ["482992-a1b2c3d4", RUN_KEY])
         self.assertIn("latest/ not updated, newer run already published: 482992-a1b2c3d4", result.stdout)
 
@@ -648,30 +664,30 @@ class S3LayoutTest(WorkspaceTestCase):
         Steps
         1. Publish run 482991 with 84.32%.
         2. Publish run 482992 with 86.14% knowing the first run.
-        Expected result: latest/index.html redirects to runs/482992-a1b2c3d4 and the service
+        Expected result: latest/index.html redirects to 482992-a1b2c3d4 and the service
         page shows the previous value and the diff.
         """
         older = publish_run(self.base, "older")
         newer = make_workspace(self.base, "newer", lines="86.14%")
-        seed_state(newer, older, RUN_KEY)
+        seed_state(newer, older)
 
         base = "https://github.example/team/shop/actions/runs/"
         result = run_indexer(newer, s3_env(pipeline_id="482992", CI_PIPELINE_URL=base + "482992"))
 
         self.assertEqual(result.returncode, 0, result.stderr)
         latest = (newer / "public" / "branches" / BRANCH_KEY / "latest" / "index.html").read_text(encoding="utf-8")
-        self.assertIn('content="0; url=../runs/482992-a1b2c3d4/html/index.html"', latest)
+        self.assertIn('content="0; url=../482992-a1b2c3d4/html/index.html"', latest)
         service_page = (newer / "public" / "index.html").read_text(encoding="utf-8")
         self.assertIn(
-            f"href='branches/{BRANCH_KEY}/runs/482992-{SHORT_SHA}/html/index.html'>86.14%</a></td>"
+            f"href='branches/{BRANCH_KEY}/482992-{SHORT_SHA}/html/index.html'>86.14%</a></td>"
             "<td>84.32%</td><td>+1.82%</td>", service_page,
         )
         history = (newer / "public" / "branches" / BRANCH_KEY / "index.html").read_text(encoding="utf-8")
         for pipeline, coverage in ((PIPELINE_ID, "84.32%"), ("482992", "86.14%")):
             key = f"{pipeline}-{SHORT_SHA}"
             self.assertIn(f"href='{base}{pipeline}'>#{pipeline}</a>", history)
-            self.assertNotIn(f"href='runs/{key}/index.html'", history)
-            self.assertIn(f"href='runs/{key}/html/index.html'>{coverage}</a>", history)
+            self.assertNotIn(f"href='{key}/index.html'", history)
+            self.assertIn(f"href='{key}/html/index.html'>{coverage}</a>", history)
         self.assertIn(f"href='{base}482992'>#482992</a>", service_page)
 
     def test_gitlab_pipeline_links_are_only_in_dashboard_and_history(self):
@@ -683,7 +699,7 @@ class S3LayoutTest(WorkspaceTestCase):
         for directory in (public, public / "branches" / BRANCH_KEY):
             page = (directory / "index.html").read_text(encoding="utf-8")
             self.assertIn(f"href='{url}'>#{PIPELINE_ID}</a>", page)
-            self.assertNotIn(f"runs/{RUN_KEY}/index.html", page)
+            self.assertNotIn(f"{RUN_KEY}/index.html", page)
         for path in public.rglob("*.json"):
             self.assertNotIn("gitlab.example", path.read_text(encoding="utf-8"))
         self.assertNotIn("gitlab.example", result.stdout + result.stderr)
@@ -696,26 +712,26 @@ class S3LayoutTest(WorkspaceTestCase):
             with self.subTest(url=url), mock.patch.dict(os.environ, CI_PIPELINE_URL=url):
                 self.assertEqual(s3.pipeline_base_url("42"), "")
 
-    def test_runs_of_other_branches_stay_in_the_service_manifest(self):
+    def test_runs_of_other_branches_stay_in_the_service_index(self):
         """The service index keeps branches published by other pipelines.
 
         Steps
         1. Publish master as pipeline 482990 with 90.00%.
         2. Publish the feature branch as pipeline 482991 knowing the master run.
-        Expected result: both branches are in the service manifest sorted by name and the
+        Expected result: both branches are in the service index sorted by name and the
         service page compares the feature branch with master.
         """
         master = publish_run(self.base, "master", lines="90.00%", pipeline_id="482990", branch="master")
         feature = make_workspace(self.base, "feature")
-        seed_state(feature, master, "482990-a1b2c3d4")
+        seed_state(feature, master)
 
         result = run_indexer(feature, s3_env())
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        service = read_json(feature / "public" / "manifests" / "index.json")
+        service = read_index(feature / "public/index.html")
         self.assertEqual([entry["branch"] for entry in service["branches"]], [BRANCH, "master"])
-        self.assertEqual(service["branches"][0]["latest_run_key"], RUN_KEY)
-        self.assertEqual(service["branches"][1]["latest_run_key"], "482990-a1b2c3d4")
+        self.assertEqual(service["branches"][0]["run_key"], RUN_KEY)
+        self.assertEqual(service["branches"][1]["run_key"], "482990-a1b2c3d4")
         service_page = (feature / "public" / "index.html").read_text(encoding="utf-8")
         self.assertIn('<td>90.00% (#482990)</td><td class="below-default">-5.68%</td>', service_page)
         self.assertEqual(service_page.count('class="below-default"'), 1)
@@ -723,7 +739,7 @@ class S3LayoutTest(WorkspaceTestCase):
     def test_s3_pages_show_run_time_in_utc(self):
         public = publish_run(self.base, "run") / "public"
         branch = public / "branches" / BRANCH_KEY
-        for directory in (public, branch, branch / "runs" / RUN_KEY):
+        for directory in (public, branch, branch / RUN_KEY):
             page = (directory / "index.html").read_text(encoding="utf-8")
             self.assertIn("(UTC)</th>", page)
             self.assertIn("<td>2026-05-14 12:42:48</td>", page)
@@ -741,11 +757,11 @@ class S3LayoutTest(WorkspaceTestCase):
 
         service_page = (public / "index.html").read_text(encoding="utf-8")
         branch_page = (public / "branches" / BRANCH_KEY / "index.html").read_text(encoding="utf-8")
-        run_page = (public / "branches" / BRANCH_KEY / "runs" / RUN_KEY / "index.html").read_text(encoding="utf-8")
+        run_page = (public / "branches" / BRANCH_KEY / RUN_KEY / "index.html").read_text(encoding="utf-8")
 
         self.assertIn(f"href='branches/{BRANCH_KEY}/index.html'>{BRANCH}</a>", service_page)
         self.assertIn(f"<td>#{PIPELINE_ID}</td>", service_page)
-        self.assertIn(f"href='branches/{BRANCH_KEY}/runs/{RUN_KEY}/html/index.html'>84.32%</a>", service_page)
+        self.assertIn(f"href='branches/{BRANCH_KEY}/{RUN_KEY}/html/index.html'>84.32%</a>", service_page)
         self.assertNotIn("/latest/", service_page)
         self.assertNotIn("<th>Latest</th>", service_page)
         for page in (service_page, branch_page):
@@ -757,8 +773,8 @@ class S3LayoutTest(WorkspaceTestCase):
         self.assertIn(f"<td>#{PIPELINE_ID}</td>", branch_page)
         self.assertIn('href="../../index.html"', branch_page)
         self.assertIn('href="html/index.html"', run_page)
-        self.assertIn('href="../../index.html"', run_page)
-        self.assertIn('href="../../../../index.html"', run_page)
+        self.assertIn('href="../index.html"', run_page)
+        self.assertIn('href="../../../index.html"', run_page)
 
     def test_merge_request_pipeline_publishes_under_the_source_branch(self):
         """COVERAGE_BRANCH names the branch when CI_COMMIT_REF_NAME is a merge request ref.
@@ -770,7 +786,7 @@ class S3LayoutTest(WorkspaceTestCase):
         """
         workspace = publish_run(self.base, "mr", CI_COMMIT_REF_NAME="refs/merge-requests/42/head", COVERAGE_BRANCH=BRANCH)
 
-        record = read_json(workspace / "public" / "manifests" / "runs" / f"{RUN_KEY}.json")
+        record = read_json(workspace / "public/branches" / BRANCH_KEY / RUN_KEY / "coverage-summary.json")
 
         self.assertEqual(record["branch"], BRANCH)
         self.assertEqual(record["branch_key"], BRANCH_KEY)
@@ -786,10 +802,23 @@ class S3LayoutTest(WorkspaceTestCase):
         workspace = publish_run(self.base, "amp", branch="feature/x & y")
 
         service_page = (workspace / "public" / "index.html").read_text(encoding="utf-8")
-        record = read_json(workspace / "public" / "manifests" / "runs" / f"{RUN_KEY}.json")
+        record = read_json(next((workspace / "public").glob(f"branches/*/{RUN_KEY}/coverage-summary.json")))
 
         self.assertIn(">feature/x &amp; y</a>", service_page)
         self.assertEqual(record["branch"], "feature/x & y")
+
+    def test_embedded_data_round_trips_a_closing_script_tag(self):
+        branch = "feature/</script><script>unexpected()</script>"
+        first = publish_run(self.base, "first", branch=branch)
+        page = (first / "public/index.html").read_text()
+        self.assertNotIn("<script>unexpected()", page)
+        self.assertEqual(embedded_data(page)["branches"][0]["branch"], branch)
+        second = make_workspace(self.base, "second")
+        seed_state(second, first)
+        result = run_indexer(second, s3_env(branch=branch, pipeline_id="482992"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = read_index(second / "public/branches" / s3.branch_key(branch) / "index.html")["runs"]
+        self.assertEqual([row["branch"] for row in rows], [branch, branch])
 
     def test_pages_manifests_and_log_carry_no_url(self):
         """Nothing published and nothing printed names the code host or the report server.
@@ -809,10 +838,10 @@ class S3LayoutTest(WorkspaceTestCase):
         public = workspace / "public"
         service_page = (public / "index.html").read_text(encoding="utf-8")
         branch_page = (public / "branches" / BRANCH_KEY / "index.html").read_text(encoding="utf-8")
-        run_page = (public / "branches" / BRANCH_KEY / "runs" / RUN_KEY / "index.html").read_text(encoding="utf-8")
-        run_metadata = (public / "manifests" / "runs" / f"{RUN_KEY}.json").read_text(encoding="utf-8")
-        branch_manifest = (public / "manifests" / "branches" / f"{BRANCH_KEY}.json").read_text(encoding="utf-8")
-        service_manifest = (public / "manifests" / "index.json").read_text(encoding="utf-8")
+        run_page = (public / "branches" / BRANCH_KEY / RUN_KEY / "index.html").read_text(encoding="utf-8")
+        run_metadata = (public / "branches" / BRANCH_KEY / RUN_KEY / "coverage-summary.json").read_text(encoding="utf-8")
+        branch_manifest = json.dumps(embedded_data(branch_page))
+        service_manifest = json.dumps(embedded_data(service_page))
         plan = "\n".join(read_plan(workspace))
         log = result.stdout + result.stderr
         self.assertNotIn(LEAK, service_page)
@@ -826,7 +855,7 @@ class S3LayoutTest(WorkspaceTestCase):
         self.assertIn(f"<td>{SHORT_SHA}</td>", service_page)
         self.assertIn(f"<td>#{PIPELINE_ID}</td>", service_page)
         self.assertIn(f"<th>Pipeline</th><td>#{PIPELINE_ID}</td>", run_page)
-        self.assertIn(f"Coverage report page:  {SERVICE_ROOT}/branches/{BRANCH_KEY}/runs/{RUN_KEY}/index.html", log)
+        self.assertIn(f"Coverage report page:  {SERVICE_ROOT}/branches/{BRANCH_KEY}/{RUN_KEY}/index.html", log)
         self.assertIn(f"Coverage service page: {SERVICE_ROOT}/index.html", log)
 
     def test_urls_of_earlier_run_metadata_are_not_published(self):
@@ -836,24 +865,26 @@ class S3LayoutTest(WorkspaceTestCase):
         1. Download metadata of an earlier run whose records name a pipeline URL and a
         commit URL.
         2. Run the indexer.
-        Expected result: the branch manifest, the service manifest and the pages carry the
+        Expected result: the branch index, the service index and the pages carry the
         earlier run without its URLs.
         """
         earlier = publish_run(self.base, "earlier", pipeline_id="482990")
-        legacy_path = earlier / "public" / "manifests" / "runs" / "482990-a1b2c3d4.json"
+        legacy_path = earlier / "public" / "branches" / BRANCH_KEY / "482990-a1b2c3d4/coverage-summary.json"
         legacy = read_json(legacy_path)
         legacy["pipeline_url"] = f"{GITLAB_URL}/-/pipelines/482990"
         legacy["commit_url"] = f"{GITLAB_URL}/-/commit/{SHA}"
         legacy_path.write_text(json.dumps(legacy), encoding="utf-8")
         workspace = make_workspace(self.base, "legacy")
-        seed_state(workspace, earlier, "482990-a1b2c3d4")
+        directory = workspace / ".coverage-state/manifests/runs"
+        directory.mkdir(parents=True)
+        shutil.copy(legacy_path, directory / "482990-a1b2c3d4.json")
 
         result = run_indexer(workspace, s3_env())
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(LEAK in legacy_path.read_text(encoding="utf-8"), True)
-        self.assertNotIn(LEAK, (workspace / "public" / "manifests" / "branches" / f"{BRANCH_KEY}.json").read_text(encoding="utf-8"))
-        self.assertNotIn(LEAK, (workspace / "public" / "manifests" / "index.json").read_text(encoding="utf-8"))
+        page = (workspace / "public" / "branches" / BRANCH_KEY / "index.html").read_text()
+        self.assertIn("href='runs/482990-a1b2c3d4/html/index.html'", page)
         self.assertNotIn(LEAK, (workspace / "public" / "index.html").read_text(encoding="utf-8"))
         self.assertNotIn(LEAK, (workspace / "public" / "branches" / BRANCH_KEY / "index.html").read_text(encoding="utf-8"))
 
@@ -864,7 +895,7 @@ class S3LayoutTest(WorkspaceTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         public = workspace / "public"
         branch = public / "branches" / BRANCH_KEY
-        run = branch / "runs" / RUN_KEY
+        run = branch / RUN_KEY
         self.assertIsNone(read_json(run / "coverage-summary.json")["report_path"])
         for page in [public, branch, branch / "latest", run]:
             html = (page / "index.html").read_text()
@@ -937,9 +968,10 @@ class PublishScriptTest(WorkspaceTestCase):
         self.assertEqual(list(self.workspace.glob("coverage-s3cfg.*")), [])
 
     S5CMD_FLAGS = f"--endpoint-url https://{STORAGE_HOST}"
+    INDEX_CALL = f"{S5CMD_FLAGS} cat s3://{BUCKET}/{SERVICE_ROOT}/index.html"
+    BRANCH_LIST = f"{S5CMD_FLAGS} --json ls s3://{BUCKET}/{SERVICE_ROOT}/branches/"
     RUNS_URL = f"s3://{BUCKET}/{SERVICE_ROOT}/manifests/runs"
     PLAN_LINE = "Coverage publish: upload plan is written to "
-    STOP = ", the job stops to keep the published history and latest intact"
     # The keys of the synthetic s3cfg: a secret with "=", the endpoint and the region.
     S3CFG = (
         "access_key = TESTKEY123\nsecret_key = abc=def/ghi=\n"
@@ -996,15 +1028,16 @@ class PublishScriptTest(WorkspaceTestCase):
     def put_published_run(self, published_workspace, run_key):
         objects = self.bucket / SERVICE_ROOT / "manifests" / "runs"
         objects.mkdir(parents=True)
-        shutil.copy(published_workspace / "public" / "manifests" / "runs" / f"{run_key}.json", objects)
+        (self.bucket / SERVICE_ROOT / "index.html").write_text('<table id="summary-table"></table></body></html>')
+        shutil.copy(published_workspace / "public" / "branches" / BRANCH_KEY / run_key / "coverage-summary.json", objects / f"{run_key}.json")
 
     def test_previous_runs_are_downloaded_before_indexing(self):
         """publish_s3.sh reads the metadata of earlier runs and hands it to the indexer.
 
         Steps
-        1. Store a published run in the fake bucket.
+        1. Store a legacy run in the fake bucket.
         2. Run publish_s3.sh.
-        Expected result: s5cmd lists and downloads manifests/runs/, the indexer sees the old
+        Expected result: s5cmd downloads manifests/runs/ during migration, the indexer sees the old
         run.
         """
         previous = publish_run(self.base, "previous", pipeline_id="482990")
@@ -1013,12 +1046,11 @@ class PublishScriptTest(WorkspaceTestCase):
         result = self.run_publish(self.publish_env())
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Listing of the metadata of earlier runs: ok", result.stdout)
-        self.assertIn("Download of the metadata of earlier runs: ok", result.stdout)
-        self.assertEqual(self.s5cmd_calls()[0], f"{self.S5CMD_FLAGS} ls {self.RUNS_URL}/")
-        self.assertEqual(self.s5cmd_calls()[1], f"{self.S5CMD_FLAGS} cp --sp {self.RUNS_URL}/* {self.plan_path(result).parent}/manifests/runs/")
+        self.assertIn("Downloaded legacy history", result.stdout)
+        self.assertEqual(self.s5cmd_calls()[0], self.INDEX_CALL)
+        self.assertEqual(self.s5cmd_calls()[2], f"{self.S5CMD_FLAGS} cp --sp {self.RUNS_URL}/* {self.plan_path(result).parent}/manifests/runs/")
         self.assertTrue((self.plan_path(result).parent / "manifests" / "runs" / "482990-a1b2c3d4.json").is_file())
-        branch = read_json(self.workspace / "public" / "manifests" / "branches" / f"{BRANCH_KEY}.json")
+        branch = read_index(self.workspace / "public" / "branches" / BRANCH_KEY / "index.html")
         self.assertEqual([run["run_key"] for run in branch["runs"]], [RUN_KEY, "482990-a1b2c3d4"])
 
     def test_first_run_is_recognized_by_the_listing_message(self):
@@ -1027,16 +1059,16 @@ class PublishScriptTest(WorkspaceTestCase):
         Steps
         1. Run publish_s3.sh against an empty fake bucket.
         Expected result: the message is recognized as first run, nothing is downloaded
-        and the uploads of a 7 line plan follow.
+        and the uploads of a 4 line plan follow.
         """
         result = self.run_publish(self.publish_env())
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.s5cmd_calls()[0], f"{self.S5CMD_FLAGS} ls {self.RUNS_URL}/")
-        self.assertEqual([call for call in self.s5cmd_calls() if " manifests/runs/* " in call], [])
+        self.assertEqual(self.s5cmd_calls()[1], self.BRANCH_LIST)
+        self.assertFalse(any("/manifests/" in call for call in self.s5cmd_calls()))
         self.assertIn("No previous run metadata", result.stdout)
-        self.assertEqual(len(read_lines(self.plan_path(result))), 7)
-        self.assertEqual(len(self.upload_calls()), 7)
+        self.assertEqual(len(read_lines(self.plan_path(result))), 4)
+        self.assertEqual(len(self.upload_calls()), 4)
 
     def test_job_log_names_neither_bucket_nor_endpoint(self):
         """A successful job prints what it does without the bucket, the endpoint or the keys.
@@ -1053,14 +1085,14 @@ class PublishScriptTest(WorkspaceTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         output = result.stdout + result.stderr
         self.assertNotIn("failed", output)
-        self.assertIn(f"Upload {SERVICE_ROOT}/branches/{BRANCH_KEY}/runs/{RUN_KEY}/: ok", output)
+        self.assertIn(f"Upload {SERVICE_ROOT}/branches/{BRANCH_KEY}/{RUN_KEY}/: ok", output)
         self.assertIn("Upload finished.", output)
         self.assertNotIn(LEAK, output)
         self.assertNotIn("TESTKEY123", output)
         self.assertNotIn("abc=def/ghi=", output)
         self.assertNotIn(LEAK, self.plan_path(result).read_text(encoding="utf-8"))
-        self.assertEqual(sorted(path.name for path in self.plan_path(result).parent.iterdir()), ["manifests", "publish.paths"])
-        self.assertEqual(len(self.upload_calls()), 7)
+        self.assertEqual(sorted(path.name for path in self.plan_path(result).parent.iterdir()), ["publish.paths"])
+        self.assertEqual(len(self.upload_calls()), 4)
 
     def test_failed_listing_stops_the_job_before_anything_is_published(self):
         """A failed listing is not mistaken for the first run, and the message stays unseen.
@@ -1074,13 +1106,12 @@ class PublishScriptTest(WorkspaceTestCase):
         result = self.run_publish(self.publish_env(S5CMD_STUB_FAIL_LS="1"))
 
         self.assertEqual(result.returncode, 1)
-        self.assertIn("Listing of the metadata of earlier runs: failed, s5cmd exit code 1", result.stderr)
-        self.assertIn(f"ERROR: cannot list the metadata of earlier runs{self.STOP}", result.stderr)
+        self.assertIn("ERROR: cannot list branches, s5cmd exit code 1", result.stderr)
         self.assertNotIn(LEAK, result.stdout)
         self.assertNotIn(LEAK, result.stderr)
         self.assertNotIn("TESTKEY123", result.stderr)
         self.assertNotIn("abc=def/ghi=", result.stderr)
-        self.assertEqual(self.s5cmd_calls(), [f"{self.S5CMD_FLAGS} ls {self.RUNS_URL}/"])
+        self.assertEqual(self.s5cmd_calls(), [self.INDEX_CALL, self.BRANCH_LIST])
         self.assertNotIn(self.PLAN_LINE, result.stdout)
         self.assertFalse((self.workspace / "public").exists())
 
@@ -1106,7 +1137,7 @@ class PublishScriptTest(WorkspaceTestCase):
         result = self.run_publish(self.publish_env(S5CMD_STUB_FAIL_LS="1"))
 
         self.assertEqual(result.returncode, 1)
-        self.assertIn("Listing of the metadata of earlier runs: failed, s5cmd exit code 1", result.stderr)
+        self.assertIn("ERROR: cannot list branches, s5cmd exit code 1", result.stderr)
         self.assertNotIn("TESTKEY123", result.stdout)
         self.assertNotIn("TESTKEY123", result.stderr)
         self.assertNotIn("abc=def/ghi=", result.stdout)
@@ -1118,7 +1149,7 @@ class PublishScriptTest(WorkspaceTestCase):
         """A refused download of the earlier metadata stops the job before the indexer runs.
 
         Steps
-        1. Store a published run in the fake bucket.
+        1. Store a legacy run in the fake bucket.
         2. Run publish_s3.sh while the download fails with an API error.
         Expected result: exit code 1, the log names the failed download with the exit code,
         no marker and no key, no plan and no upload.
@@ -1129,8 +1160,7 @@ class PublishScriptTest(WorkspaceTestCase):
         result = self.run_publish(self.publish_env(S5CMD_STUB_FAIL_DOWNLOAD="1"))
 
         self.assertEqual(result.returncode, 1)
-        self.assertIn("Download of the metadata of earlier runs: failed, s5cmd exit code 1", result.stderr)
-        self.assertIn(f"ERROR: cannot download the metadata of earlier runs{self.STOP}", result.stderr)
+        self.assertIn("ERROR: cannot download legacy history, s5cmd exit code 1", result.stderr)
         self.assertNotIn(LEAK, result.stdout)
         self.assertNotIn(LEAK, result.stderr)
         self.assertNotIn("TESTKEY123", result.stderr)
@@ -1151,7 +1181,7 @@ class PublishScriptTest(WorkspaceTestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.stub_env.read_text(encoding="utf-8").strip(), f"access_len=10 secret_len=12 region={REGION}")
-        self.assertEqual(self.s5cmd_calls()[0].startswith(f"{self.S5CMD_FLAGS} ls "), True)
+        self.assertEqual(self.s5cmd_calls()[0], self.INDEX_CALL)
         written = result.stdout + result.stderr + self.log.read_text(encoding="utf-8")
         self.assertNotIn("TESTKEY123", written)
         self.assertNotIn("abc=def/ghi=", written)
@@ -1225,26 +1255,26 @@ class PublishScriptTest(WorkspaceTestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         uploads = self.upload_calls()
-        self.assertEqual(len(uploads), 7)
-        self.assertEqual(uploads[0], f"{self.S5CMD_FLAGS} cp --sp public/branches/{BRANCH_KEY}/runs/{RUN_KEY}/ s3://{BUCKET}/{SERVICE_ROOT}/branches/{BRANCH_KEY}/runs/{RUN_KEY}/")
-        self.assertEqual(uploads[1], f"{self.S5CMD_FLAGS} cp --sp public/manifests/runs/{RUN_KEY}.json s3://{BUCKET}/{SERVICE_ROOT}/manifests/runs/{RUN_KEY}.json")
-        self.assertEqual(uploads[5], f"{self.S5CMD_FLAGS} cp --sp public/manifests/index.json s3://{BUCKET}/{SERVICE_ROOT}/manifests/index.json")
-        self.assertEqual(uploads[6], f"{self.S5CMD_FLAGS} cp --sp public/branches/{BRANCH_KEY}/latest/ s3://{BUCKET}/{SERVICE_ROOT}/branches/{BRANCH_KEY}/latest/")
+        self.assertEqual(len(uploads), 4)
+        self.assertEqual(uploads[0], f"{self.S5CMD_FLAGS} cp --sp public/branches/{BRANCH_KEY}/{RUN_KEY}/ s3://{BUCKET}/{SERVICE_ROOT}/branches/{BRANCH_KEY}/{RUN_KEY}/")
+        self.assertEqual(uploads[1], f"{self.S5CMD_FLAGS} cp --sp public/branches/{BRANCH_KEY}/index.html s3://{BUCKET}/{SERVICE_ROOT}/branches/{BRANCH_KEY}/index.html")
+        self.assertEqual(uploads[2], f"{self.S5CMD_FLAGS} cp --sp public/index.html s3://{BUCKET}/{SERVICE_ROOT}/index.html")
+        self.assertEqual(uploads[3], f"{self.S5CMD_FLAGS} cp --sp public/branches/{BRANCH_KEY}/latest/ s3://{BUCKET}/{SERVICE_ROOT}/branches/{BRANCH_KEY}/latest/")
         self.assertEqual([call for call in self.s5cmd_calls() if " sync " in call or " rm " in call], [])
 
     def test_failed_upload_stops_the_job_before_latest(self):
         """latest/ is uploaded only after the run itself reached the storage.
 
         Steps
-        1. Run publish_s3.sh while the upload of the run metadata fails.
+        1. Run publish_s3.sh while the upload of the branch index fails.
         Expected result: exit code 1, the log names the failed upload with the exit code,
         no marker, no key and no foreign address, only the run directory was uploaded
-        before, no upload of index pages, manifests or latest/.
+        before, no upload of the service dashboard or latest/.
         """
-        result = self.run_publish(self.publish_env(S5CMD_STUB_FAIL_UPLOAD_OF=f"public/manifests/runs/{RUN_KEY}.json"))
+        result = self.run_publish(self.publish_env(S5CMD_STUB_FAIL_UPLOAD_OF=f"public/branches/{BRANCH_KEY}/index.html"))
 
         self.assertEqual(result.returncode, 1)
-        self.assertIn(f"Upload {SERVICE_ROOT}/manifests/runs/{RUN_KEY}.json: failed, s5cmd exit code 1", result.stderr)
+        self.assertIn(f"Upload {SERVICE_ROOT}/branches/{BRANCH_KEY}/index.html: failed, s5cmd exit code 1", result.stderr)
         self.assertIn("ERROR: the upload failed, nothing after this plan line is published", result.stderr)
         self.assertNotIn(LEAK, result.stdout)
         self.assertNotIn(LEAK, result.stderr)
@@ -1252,8 +1282,8 @@ class PublishScriptTest(WorkspaceTestCase):
         self.assertNotIn("abc=def/ghi=", result.stderr)
         self.assertNotIn(FOREIGN_URL, result.stderr)
         self.assertEqual(len(self.upload_calls()), 2)
-        self.assertTrue(self.upload_calls()[0].startswith(f"{self.S5CMD_FLAGS} cp --sp public/branches/{BRANCH_KEY}/runs/{RUN_KEY}/ s3://{BUCKET}/"))
-        self.assertEqual(self.upload_calls()[1], f"{self.S5CMD_FLAGS} cp --sp public/manifests/runs/{RUN_KEY}.json s3://{BUCKET}/{SERVICE_ROOT}/manifests/runs/{RUN_KEY}.json")
+        self.assertTrue(self.upload_calls()[0].startswith(f"{self.S5CMD_FLAGS} cp --sp public/branches/{BRANCH_KEY}/{RUN_KEY}/ s3://{BUCKET}/"))
+        self.assertEqual(self.upload_calls()[1], f"{self.S5CMD_FLAGS} cp --sp public/branches/{BRANCH_KEY}/index.html s3://{BUCKET}/{SERVICE_ROOT}/branches/{BRANCH_KEY}/index.html")
         self.assertEqual([call for call in self.s5cmd_calls() if "/latest/" in call], [])
 
     def test_state_is_kept_outside_of_the_workspace(self):
@@ -1278,20 +1308,18 @@ class PublishScriptTest(WorkspaceTestCase):
         1. Leave metadata of a newer run of the same branch and an old plan in the workspace.
         2. Run publish_s3.sh.
         Expected result: the stale files are still there and unused, the plan is written
-        from scratch with latest/ at the end and the branch manifest knows this run only.
+        from scratch with latest/ at the end and the branch index knows this run only.
         """
         newer = publish_run(self.base, "newer", pipeline_id="999999")
-        stale_state = self.workspace / ".coverage-state" / "manifests" / "runs"
-        stale_state.mkdir(parents=True)
-        shutil.copy(newer / "public" / "manifests" / "runs" / "999999-a1b2c3d4.json", stale_state)
+        seed_state(self.workspace, newer)
         (self.workspace / ".coverage-state" / "publish.paths").write_text("stale/ stale\n", encoding="utf-8")
 
         result = self.run_publish(self.publish_env())
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue((stale_state / "999999-a1b2c3d4.json").is_file())
+        self.assertEqual(read_index(self.workspace / ".coverage-state/index.html")["branches"][0]["pipeline_id"], "999999")
         self.assertEqual(read_lines(self.plan_path(result))[-1], f"public/branches/{BRANCH_KEY}/latest/ {SERVICE_ROOT}/branches/{BRANCH_KEY}/latest/")
-        branch = read_json(self.workspace / "public" / "manifests" / "branches" / f"{BRANCH_KEY}.json")
+        branch = read_index(self.workspace / "public" / "branches" / BRANCH_KEY / "index.html")
         self.assertEqual([run["run_key"] for run in branch["runs"]], [RUN_KEY])
 
     def test_storage_path_defaults_to_the_project_of_the_pipeline(self):
@@ -1300,29 +1328,29 @@ class PublishScriptTest(WorkspaceTestCase):
         Steps
         1. Run publish_s3.sh with the variables of the CI template, the variables of a job and
         the predefined CI variables, without COVERAGE_PROJECT.
-        Expected result: exit code 0, s5cmd lists the run metadata of the project named by
+        Expected result: exit code 0, s5cmd lists the branches of the project named by
         CI_PROJECT_NAME and uploads the plan under the same project.
         """
         result = self.run_publish(self.publish_env())
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.s5cmd_calls()[0], f"{self.S5CMD_FLAGS} ls {self.RUNS_URL}/")
-        self.assertEqual(read_lines(self.plan_path(result))[0], f"public/branches/{BRANCH_KEY}/runs/{RUN_KEY}/ {SERVICE_ROOT}/branches/{BRANCH_KEY}/runs/{RUN_KEY}/")
-        self.assertEqual(len(self.upload_calls()), 7)
+        self.assertEqual(self.s5cmd_calls()[1], self.BRANCH_LIST)
+        self.assertEqual(read_lines(self.plan_path(result))[0], f"public/branches/{BRANCH_KEY}/{RUN_KEY}/ {SERVICE_ROOT}/branches/{BRANCH_KEY}/{RUN_KEY}/")
+        self.assertEqual(len(self.upload_calls()), 4)
 
     def test_storage_path_follows_coverage_project_when_the_job_sets_it(self):
         """COVERAGE_PROJECT replaces the project segment of the storage path.
 
         Steps
         1. Run publish_s3.sh with COVERAGE_PROJECT=perf.
-        Expected result: exit code 0, s5cmd lists the metadata of coverage/perf/dsp/ and the
+        Expected result: exit code 0, s5cmd lists the branches of coverage/perf/dsp/ and the
         run directory and latest/ are uploaded under coverage/perf/dsp/ too.
         """
         result = self.run_publish(self.publish_env(COVERAGE_PROJECT="perf"))
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.s5cmd_calls()[0], f"{self.S5CMD_FLAGS} ls s3://{BUCKET}/coverage/perf/dsp/manifests/runs/")
-        self.assertEqual(self.upload_calls()[0], f"{self.S5CMD_FLAGS} cp --sp public/branches/{BRANCH_KEY}/runs/{RUN_KEY}/ s3://{BUCKET}/coverage/perf/dsp/branches/{BRANCH_KEY}/runs/{RUN_KEY}/")
+        self.assertEqual(self.s5cmd_calls()[1], f"{self.S5CMD_FLAGS} --json ls s3://{BUCKET}/coverage/perf/dsp/branches/")
+        self.assertEqual(self.upload_calls()[0], f"{self.S5CMD_FLAGS} cp --sp public/branches/{BRANCH_KEY}/{RUN_KEY}/ s3://{BUCKET}/coverage/perf/dsp/branches/{BRANCH_KEY}/{RUN_KEY}/")
         self.assertEqual(self.upload_calls()[-1], f"{self.S5CMD_FLAGS} cp --sp public/branches/{BRANCH_KEY}/latest/ s3://{BUCKET}/coverage/perf/dsp/branches/{BRANCH_KEY}/latest/")
 
 

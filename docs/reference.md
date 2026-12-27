@@ -164,16 +164,14 @@ share a bucket. The default prefix is `coverage`.
 The following paths are relative to `<prefix>/<project>/<service>/`.
 
 ```text
-index.html                                      service dashboard
+index.html                                      latest result per branch
 branches/<branch-key>/index.html                branch history
 branches/<branch-key>/latest/index.html         redirect to the latest report
-branches/<branch-key>/runs/<run-key>/index.html run summary
-branches/<branch-key>/runs/<run-key>/coverage-summary.json
-branches/<branch-key>/runs/<run-key>/html/      full HTML report
-manifests/index.json                            service metadata
-manifests/branches/<branch-key>.json            branch metadata
-manifests/runs/<run-key>.json                   source of history
-inputs/<run-key>                                raw report for comparisons
+branches/<branch-key>/<run-key>/index.html      run summary
+branches/<branch-key>/<run-key>/coverage-summary.json
+branches/<branch-key>/<run-key>/html/           full HTML report
+branches/<branch-key>/<run-key>/diff/<base-pipeline-id>/
+inputs/<run-key>                                raw input for comparisons
 ```
 
 A branch key combines a slug with eight hex digits of the SHA-1 of the
@@ -182,22 +180,30 @@ combines `CI_PIPELINE_ID` and `CI_COMMIT_SHORT_SHA` with a hyphen. A retry
 replaces that run. A late run leaves `latest/` alone if the downloaded
 metadata includes a newer pipeline.
 
-The dashboard uses `CI_PIPELINE_URL` to link pipeline IDs. Readers can
-see the project URL. Manifests keep relative paths and IDs only.
+The service and branch dashboards embed their history as JSON in
+`<script type="application/json" id="coverage-data">`. A normal publish reads
+just these two pages, plus up to two raw inputs for detailed comparisons.
+Readers can see the pipeline links built from `CI_PIPELINE_URL` and the
+embedded metadata, including full commit IDs. Keep raw inputs private.
 
-The [publisher](../scripts/publish_s3.sh) downloads run metadata into a
-fresh directory, uploads reports before updating links and never deletes
-objects. Set retention rules for reports and manifests together. Expiring
-just the HTML breaks links. Expiring just the metadata hides history.
+Upgrade all publishers for a service together and serialize their jobs.
+The first upgrade reads the old `manifests/runs/*.json` and rebuilds the
+branch pages. Old reports stay at their original `runs/<run-key>/` URLs.
+New jobs neither write manifests nor delete objects. If the service page
+is missing, the publisher looks for branch pages to rebuild it. A missing
+history for a known branch or unreadable data stops publication.
 
-The publisher stops on listing errors unless `s5cmd` reports
-`no object found`. HTTPS is the default. The s3cfg file supports
-`use_https` and `bucket_location`. Set `COVERAGE_S3_REGION` to override
-the signing region.
+Keep both levels of index pages for the life of the service. Expiring a
+report does not remove its link from embedded history. After an interrupted
+upload, rerun the publishing job to finish updating the pages and redirect.
 
-For local S3 builds the indexer reads `COVERAGE_STATE_DIR/manifests/runs/`,
-writes `publish.paths` in the same state directory and builds files in
-`COVERAGE_PUBLIC_DIR`. The defaults are `.coverage-state` and `public`.
+HTTPS is the default. The s3cfg file supports `use_https` and
+`bucket_location`. Set `COVERAGE_S3_REGION` to override the signing region.
+
+For local S3 builds, put the previous dashboards at the same relative
+paths under `COVERAGE_STATE_DIR`. The indexer writes `publish.paths` there
+and builds files in `COVERAGE_PUBLIC_DIR`. The defaults are
+`.coverage-state` and `public`.
 
 ## How it works
 
@@ -207,7 +213,7 @@ flowchart TD
     Index -->|pages| PagesLayout["pages.py"]
     Index -->|s3| S3Layout["s3.py"]
     Cache["Cached reports and manifests"] --> PagesLayout
-    Runs["Run metadata from S3"] --> S3Layout
+    Runs["Service and branch indexes from S3"] --> S3Layout
     PagesLayout --> History["history.py"]
     S3Layout --> History
     History --> Render["render.py"]
@@ -244,15 +250,20 @@ the S3 dashboard in a temporary directory without credentials or a bucket.
   export COVERAGE_PUBLIC_DIR=public COVERAGE_STATE_DIR=.coverage-state COVERAGE_S3_PREFIX=coverage
   export COVERAGE_NAME=Checkout COVERAGE_REPORT_FILE=build/coverage.xml COVERAGE_HTML_DIR=build/coverage_html_unit
   export CI_DEFAULT_BRANCH=main
-  mkdir -p build/coverage_html_unit .coverage-state/manifests
+  mkdir -p build/coverage_html_unit .coverage-state/branches
 
   run() {
     echo "<body><h1>$2 · $3% line coverage</h1></body>" > build/coverage_html_unit/index.html
     echo "<coverage lines-valid='100' lines-covered='$3'/>" > build/coverage.xml
     CI_PIPELINE_ID="$1" COVERAGE_BRANCH="$2" CI_COMMIT_SHORT_SHA="$4" \
       python3 "$indexer"
-    # Simulate the metadata download before the next CI job.
-    cp -R public/manifests/runs .coverage-state/manifests/
+    # Keep only dashboard pages as state for the next job.
+    cp public/index.html .coverage-state/
+    for page in public/branches/*/index.html; do
+      dest=".coverage-state/${page#public/}"
+      mkdir -p "$(dirname "$dest")"
+      cp "$page" "$dest"
+    done
   }
 
   run 101 main            78 a4f812c0

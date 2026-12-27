@@ -69,7 +69,8 @@ class FakeS3:
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
-                self.wfile.write(body)
+                if self.command != "HEAD":
+                    self.wfile.write(body)
 
             def handle_request(self):
                 payload = self.rfile.read(int(self.headers.get("Content-Length") or 0))
@@ -225,7 +226,7 @@ cat "$COVERAGE_BASE_FILE" "$COVERAGE_CURRENT_FILE" >> "$COVERAGE_DIFF_DIR/index.
                                   COVERAGE_TARGETS=json.dumps([dict(T.S3_TARGET, diff_input=str(raw))]))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertNotIn(T.BUCKET, result.stderr + result.stdout)
-        run = f"{T.SERVICE_ROOT}/branches/{T.BRANCH_KEY}/runs/102-{T.SHORT_SHA}"
+        run = f"{T.SERVICE_ROOT}/branches/{T.BRANCH_KEY}/102-{T.SHORT_SHA}"
         for base in ("100", "101"):
             report = self.fake.object(f"{run}/diff/{base}/index.html")
             self.assertEqual(report.decode(), f"{T.PROJECT}/dsp\nrun {base}\nrun 102\n")
@@ -276,7 +277,7 @@ cat "$COVERAGE_BASE_FILE" "$COVERAGE_CURRENT_FILE" >> "$COVERAGE_DIFF_DIR/index.
             self.assertEqual(request["headers"]["Host"], f"{T.BUCKET}.{host}")
             self.assertNotIn(T.BUCKET, request["path"])
         self.assertIn(f"{T.SERVICE_ROOT}/index.html", self.fake.uploaded_keys())
-        manifest = json.loads(self.fake.object(f"{T.SERVICE_ROOT}/manifests/branches/{T.BRANCH_KEY}.json"))
+        manifest = T.embedded_data(self.fake.object(f"{T.SERVICE_ROOT}/branches/{T.BRANCH_KEY}/index.html").decode())
         self.assertEqual([run["pipeline_id"] for run in manifest["runs"]], ["101", "100"])
 
     def test_first_run_of_a_service_uploads_the_whole_plan(self):
@@ -291,15 +292,15 @@ cat "$COVERAGE_BASE_FILE" "$COVERAGE_CURRENT_FILE" >> "$COVERAGE_DIFF_DIR/index.
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("No previous run metadata", result.stdout)
-        self.assertEqual(self.fake.methods()[0], "GET")
-        self.assertEqual(self.fake.requests[0]["query"].get("prefix"), f"{T.SERVICE_ROOT}/manifests/runs/")
-        self.assertEqual([m for m in self.fake.methods() if m not in ("GET", "PUT")], [])
+        self.assertEqual(self.fake.methods()[:2], ["HEAD", "GET"])
+        self.assertEqual(self.fake.requests[1]["query"].get("prefix"), f"{T.SERVICE_ROOT}/branches/")
+        self.assertEqual([m for m in self.fake.methods()[1:] if m not in ("GET", "PUT")], [])
         self.assertEqual(self.fake.methods()[-1], "PUT")
         uploaded = self.fake.uploaded_keys()
-        self.assertEqual(len(uploaded), 10)
-        self.assertTrue(uploaded[0].startswith(f"{T.BUCKET}/{T.SERVICE_ROOT}/branches/{T.BRANCH_KEY}/runs/{T.RUN_KEY}/"))
+        self.assertEqual(len(uploaded), 7)
+        self.assertTrue(uploaded[0].startswith(f"{T.BUCKET}/{T.SERVICE_ROOT}/branches/{T.BRANCH_KEY}/{T.RUN_KEY}/"))
         self.assertEqual(uploaded[-1], f"{T.BUCKET}/{T.SERVICE_ROOT}/branches/{T.BRANCH_KEY}/latest/index.html")
-        self.assertIn(f"{T.BUCKET}/{T.SERVICE_ROOT}/manifests/runs/{T.RUN_KEY}.json", uploaded)
+        self.assertFalse(any("/manifests/" in key or "/runs/" in key for key in uploaded))
         self.assertIn(f"{T.BUCKET}/{T.SERVICE_ROOT}/index.html", uploaded)
         # The real CLI names the bucket in every error line and the endpoint when it is
         # unreachable: the job log gets the operation and the exit code only.
@@ -329,11 +330,12 @@ cat "$COVERAGE_BASE_FILE" "$COVERAGE_CURRENT_FILE" >> "$COVERAGE_DIFF_DIR/index.
         second = self.publish("second", pipeline_id="482992")
 
         self.assertEqual(second.returncode, 0, second.stderr)
-        # The probe listing, the listing of the download, then the download itself.
-        self.assertEqual(self.fake.methods()[:3], ["GET", "GET", "GET"])
-        self.assertEqual(self.fake.requests[0]["query"].get("prefix"), f"{T.SERVICE_ROOT}/manifests/runs/")
-        self.assertEqual(self.fake.requests[2]["path"], f"/{T.BUCKET}/{T.SERVICE_ROOT}/manifests/runs/{T.RUN_KEY}.json")
-        manifest = json.loads(self.fake.object(f"{T.SERVICE_ROOT}/manifests/branches/{T.BRANCH_KEY}.json"))
+        # Regardless of the history length, s5cmd reads only the two dashboards.
+        keys = [f"/{T.BUCKET}/{T.SERVICE_ROOT}/{path}" for path in
+                ("index.html", f"branches/{T.BRANCH_KEY}/index.html")]
+        reads = [(r["method"], r["path"]) for r in self.fake.requests if r["method"] != "PUT"]
+        self.assertEqual(reads, [(method, key) for key in keys for method in ("HEAD", "GET")])
+        manifest = T.embedded_data(self.fake.object(f"{T.SERVICE_ROOT}/branches/{T.BRANCH_KEY}/index.html").decode())
         self.assertEqual([run["run_key"] for run in manifest["runs"]], ["482992-a1b2c3d4", T.RUN_KEY])
         signed = [request for request in self.fake.requests if "Authorization" in request["headers"]]
         self.assertGreater(len(signed), 5)
@@ -341,6 +343,68 @@ cat "$COVERAGE_BASE_FILE" "$COVERAGE_CURRENT_FILE" >> "$COVERAGE_DIFF_DIR/index.
         self.assertEqual([r for r in signed if request_is_signed_with(r, SECRET_KEY.split("=")[0], T.REGION)], [])
         self.assertNotIn(T.BUCKET, second.stdout + second.stderr)
         self.assertNotIn(self.fake.host, second.stdout + second.stderr)
+
+    def test_upgrade_preserves_old_links_and_next_job_reads_only_indexes(self):
+        old = T.publish_run(self.base, "legacy", pipeline_id="100", branch="master", lines="91%")
+        summary = next((old / "public").glob("branches/*/*/coverage-summary.json"))
+        row = T.read_json(summary)
+        root = T.SERVICE_ROOT
+        key = row["branch_key"]
+        old_dashboard = b'<table id="summary-table"></table></body></html>'
+        self.fake.objects[f"{root}/index.html"] = old_dashboard
+        self.fake.objects[f"{root}/branches/{key}/index.html"] = b'<table id="history-table"></table></body></html>'
+        self.fake.objects[f"{root}/manifests/runs/{row['run_key']}.json"] = summary.read_bytes()
+        first = self.publish("upgrade", "101")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertIn(b"91.00% (#100)", self.fake.object(f"{root}/index.html"))
+        self.assertIn(f"branches/{key}/runs/{row['run_key']}/html/index.html".encode(),
+                      self.fake.object(f"{root}/index.html"))
+        self.assertFalse(any("/manifests/" in k for k in self.fake.uploaded_keys()))
+
+        self.fake.requests.clear()
+        second = self.publish("after", "102", COVERAGE_BRANCH="master")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        page = self.fake.object(f"{root}/branches/{key}/index.html").decode()
+        self.assertIn(f"href='runs/{row['run_key']}/html/index.html'", page)
+        self.assertIn(f"href='102-{T.SHORT_SHA}/html/index.html'", page)
+        self.assertEqual([r["pipeline_id"] for r in T.embedded_data(page)["runs"]], ["102", "100"])
+        self.assertEqual(self.fake.methods().count("GET"), 2)
+        self.assertFalse(any("/manifests/" in r["path"] or "list-type" in r["query"] for r in self.fake.requests))
+
+    def test_interrupted_migration_preserves_already_published_branch(self):
+        root = T.SERVICE_ROOT
+        self.assertEqual(self.publish("first", "100").returncode, 0)
+        # Simulate a failure after writing the branch but before updating the dashboard.
+        self.fake.objects[f"{root}/index.html"] = b'<table id="summary-table"></table></body></html>'
+        old = T.publish_run(self.base, "legacy", pipeline_id="99")
+        summary = next((old / "public").glob("branches/*/*/coverage-summary.json"))
+        self.fake.objects[f"{root}/manifests/runs/99-{T.SHORT_SHA}.json"] = summary.read_bytes()
+        result = self.publish("retry", "101", COVERAGE_BRANCH="master")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        entries = T.embedded_data(self.fake.object(f"{root}/index.html").decode())["branches"]
+        self.assertEqual([row["pipeline_id"] for row in entries], ["100", "101"])
+
+    def test_missing_service_page_recovers_from_branch_pages(self):
+        self.assertEqual(self.publish("before", "100").returncode, 0)
+        del self.fake.objects[f"{T.SERVICE_ROOT}/index.html"]
+        result = self.publish("rebuild", "101", COVERAGE_BRANCH="master")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = T.embedded_data(self.fake.object(f"{T.SERVICE_ROOT}/index.html").decode())
+        self.assertEqual([row["branch"] for row in data["branches"]], [T.BRANCH, "master"])
+
+    def test_invalid_or_missing_history_never_overwrites_known_branch(self):
+        self.assertEqual(self.publish("initial", "100").returncode, 0)
+        key = f"{T.SERVICE_ROOT}/branches/{T.BRANCH_KEY}/index.html"
+        for name, body in [("truncated", b"<html>"), ("missing", None)]:
+            if body is None:
+                del self.fake.objects[key]
+            else:
+                self.fake.objects[key] = body
+            self.fake.requests.clear()
+            result = self.publish(name, "101")
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("refusing to overwrite", result.stderr)
+            self.assertEqual(self.fake.uploaded_keys(), [])
 
     def test_failed_listing_stops_the_job_before_any_upload(self):
         """A listing refused by the storage stops the job with nothing uploaded.
@@ -355,9 +419,8 @@ cat "$COVERAGE_BASE_FILE" "$COVERAGE_CURRENT_FILE" >> "$COVERAGE_DIFF_DIR/index.
         result = self.publish("denied")
 
         self.assertEqual(result.returncode, 1)
-        self.assertIn("Listing of the metadata of earlier runs: failed, s5cmd exit code 1", result.stderr)
+        self.assertIn("ERROR: cannot list branches, s5cmd exit code 1", result.stderr)
         self.assertNotIn("AccessDenied", result.stderr)
-        self.assertIn(f"ERROR: cannot list the metadata of earlier runs, the job stops to keep the published history and latest intact", result.stderr)
         self.assertNotIn(T.BUCKET, result.stdout + result.stderr)
         self.assertNotIn(self.fake.host, result.stdout + result.stderr)
         self.assertEqual(self.fake.uploaded_keys(), [])
@@ -367,7 +430,7 @@ cat "$COVERAGE_BASE_FILE" "$COVERAGE_CURRENT_FILE" >> "$COVERAGE_DIFF_DIR/index.
 
         Steps
         1. Run publish_s3.sh while the endpoint of the s3cfg is a closed port.
-        Expected result: exit code 1, the job log names the failed listing, without the
+        Expected result: exit code 1, the job log names the failed index download, without the
         endpoint and without the bucket.
         """
         with socket.socket() as probe:
@@ -381,8 +444,7 @@ cat "$COVERAGE_BASE_FILE" "$COVERAGE_CURRENT_FILE" >> "$COVERAGE_DIFF_DIR/index.
         result = self.publish("unreachable")
 
         self.assertEqual(result.returncode, 1)
-        self.assertIn("Listing of the metadata of earlier runs: failed, s5cmd exit code 1", result.stderr)
-        self.assertIn("ERROR: cannot list the metadata of earlier runs", result.stderr)
+        self.assertIn("ERROR: cannot download index.html", result.stderr)
         self.assertNotIn(closed_endpoint, result.stdout)
         self.assertNotIn(closed_endpoint, result.stderr)
         self.assertNotIn(T.BUCKET, result.stdout)

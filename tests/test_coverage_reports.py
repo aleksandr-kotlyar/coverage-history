@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_indexer import ci_env, read_json, run_indexer, s3_env
+from test_indexer import seed_state, ci_env, read_index, run_indexer, s3_env
 from line_coverage import parse_lines_percent
 
 
@@ -113,8 +113,7 @@ class CoverageReportsTest(unittest.TestCase):
             result = run_indexer(root, dict(env, CI_PIPELINE_ID=str(pipeline), **overrides))
             self.assertEqual(result.returncode, 0, result.stderr)
             if layout == "s3":
-                shutil.copytree(site / "manifests/runs", root / ".coverage-state/manifests/runs",
-                                dirs_exist_ok=True)
+                seed_state(root, root)
             return (site / "index.html").read_text()
 
         shutil.copyfile(report, build / "artifact")
@@ -226,7 +225,7 @@ class CoverageReportsTest(unittest.TestCase):
         for expected in (85.71, 0):
             result = run_indexer(self.root, env)
             self.assertEqual(result.returncode, 0, result.stderr)
-            manifest = read_json(self.root / "public/manifests/index.json")
+            manifest = read_index(self.root / "public/index.html")
             self.assertEqual(manifest["branches"][0]["coverage"], expected)
             if expected:
                 (self.root / "build").mkdir()
