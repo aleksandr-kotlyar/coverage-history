@@ -5,6 +5,10 @@
 - GitLab Pages and S3 components now use a shared image with the publisher,
   Git, LCOV and `s5cmd`. Remove `indexer-project` and any LCOV setup.
   Omit `image` or point it to a mirror or derivative of the bundled image.
+- S3 publishing skips two uploads per run. Read run metadata from the branch
+  index and open the HTML report directly at `<run-key>/html/index.html`.
+  Existing run pages and summaries stay in storage. Istanbul
+  `coverage-summary.json` is still supported as input.
 
 ## v0.4.0
 

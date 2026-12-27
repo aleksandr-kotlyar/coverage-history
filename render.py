@@ -362,30 +362,11 @@ def s3_branch(name: str, data: dict, pipeline_base: str) -> str:
     )
 
 
-def s3_run(name: str, record: dict) -> str:
-    title = f"{name} Run {record['run_key']}"
-    report = '<a class="btn" href="html/index.html">Open coverage report</a>' if record["report_path"] else ""
-    fields = (
-        ("Branch", html.escape(f"{record['branch']} ({record['branch_key']})")),
-        ("Pipeline", html.escape(f"#{record['pipeline_id']}")),
-        ("Commit", html.escape(record["commit_short_sha"])),
-        ("Created (UTC)", fmt_run_date(record.get("created_at"))),
-        ("Lines coverage", fmt_cov(record["coverage"])),
-    )
-    rows = "".join(f"<tr><th>{label}</th><td>{value}</td></tr>" for label, value in fields)
-    return f"""{page_start(title)}
-<div class="nav">{report}<a class="btn" href="../index.html">Branch history</a><a class="btn" href="../../../index.html">{html.escape(name)} coverage</a></div>
-<div class="table-scroll"><table><tbody>
-{rows}
-</tbody></table></div></div>
-</body></html>"""
-
-
 def s3_latest(name: str, record: dict) -> str:
     # Storage keeps one copy of the report per run, so the stable latest link is a redirect page.
     # A summary-only run must not leave the previous report at the stable URL.
-    report_href = f"../{record['run_key']}/html/index.html" if record["report_path"] else "../index.html"
-    label = "Open coverage report" if record["report_path"] else "Branch history"
+    report_href = f"../{record['run_key']}/html/index.html" if record["has_report"] else "../index.html"
+    label = "Open coverage report" if record["has_report"] else "Branch history"
     title = f"{name} latest coverage: {record['branch']}"
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><script>{THEME_SCRIPT}</script><style>{PAGE_CSS}</style>

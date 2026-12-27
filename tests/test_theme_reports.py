@@ -82,7 +82,8 @@ class ThemeTest(unittest.TestCase):
         else:
             run = next(site.glob("branches/*/11-*"))
             reports = run / "html"
-            dashboards.append(run / "index.html")
+            self.assertFalse((run / "index.html").exists())
+            self.assertIn("coverage-history.theme", (run.parent / "latest/index.html").read_text())
         dashboards.append(next(site.glob("branches/*/index.html")))
         for dashboard in dashboards:
             page = dashboard.read_text()

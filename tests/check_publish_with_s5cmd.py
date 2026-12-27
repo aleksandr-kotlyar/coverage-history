@@ -244,6 +244,12 @@ cat "$COVERAGE_BASE_FILE" "$COVERAGE_CURRENT_FILE" >> "$COVERAGE_DIFF_DIR/index.
                 self.assertEqual(self.fake.object(key), raw.read_bytes())
             else:
                 self.assertNotIn(key, self.fake.objects)
+                root = f"{T.BUCKET}/{T.SERVICE_ROOT}"
+                self.assertEqual(self.fake.uploaded_keys(), [
+                    f"{root}/branches/{T.BRANCH_KEY}/index.html",
+                    f"{root}/index.html",
+                    f"{root}/branches/{T.BRANCH_KEY}/latest/index.html",
+                ])
         self.assertIn(b"75.00%", self.fake.object(f"{T.SERVICE_ROOT}/index.html"))
 
     def test_cli_has_the_flags_the_script_uses(self):
@@ -286,8 +292,8 @@ cat "$COVERAGE_BASE_FILE" "$COVERAGE_CURRENT_FILE" >> "$COVERAGE_DIFF_DIR/index.
 
         Steps
         1. Run publish_s3.sh against the empty fake storage.
-        Expected result: exit code 0, one listing, no download, PUT requests for the run,
-        the metadata, the pages and latest/ last, the bucket addressed in the path.
+        Expected result: exit code 0, one listing, no download, PUT requests for the HTML,
+        both dashboards and latest/ last, the bucket addressed in the path.
         """
         result = self.publish("first")
 
@@ -298,8 +304,9 @@ cat "$COVERAGE_BASE_FILE" "$COVERAGE_CURRENT_FILE" >> "$COVERAGE_DIFF_DIR/index.
         self.assertEqual([m for m in self.fake.methods()[1:] if m not in ("GET", "PUT")], [])
         self.assertEqual(self.fake.methods()[-1], "PUT")
         uploaded = self.fake.uploaded_keys()
-        self.assertEqual(len(uploaded), 7)
-        self.assertTrue(uploaded[0].startswith(f"{T.BUCKET}/{T.SERVICE_ROOT}/branches/{T.BRANCH_KEY}/{T.RUN_KEY}/"))
+        self.assertEqual(len(uploaded), 5)
+        run = f"{T.BUCKET}/{T.SERVICE_ROOT}/branches/{T.BRANCH_KEY}/{T.RUN_KEY}"
+        self.assertCountEqual(uploaded[:2], [f"{run}/html/index.html", f"{run}/html/index.css"])
         self.assertEqual(uploaded[-1], f"{T.BUCKET}/{T.SERVICE_ROOT}/branches/{T.BRANCH_KEY}/latest/index.html")
         self.assertFalse(any("/manifests/" in key or "/runs/" in key for key in uploaded))
         self.assertIn(f"{T.BUCKET}/{T.SERVICE_ROOT}/index.html", uploaded)
@@ -346,15 +353,13 @@ cat "$COVERAGE_BASE_FILE" "$COVERAGE_CURRENT_FILE" >> "$COVERAGE_DIFF_DIR/index.
         self.assertNotIn(self.fake.host, second.stdout + second.stderr)
 
     def test_upgrade_preserves_old_links_and_next_job_reads_only_indexes(self):
-        old = T.publish_run(self.base, "legacy", pipeline_id="100", branch="master", lines="91%")
-        summary = next((old / "public").glob("branches/*/*/coverage-summary.json"))
-        row = T.read_json(summary)
+        row = T.legacy_manifest("100", branch="master", coverage=91.0)
         root = T.SERVICE_ROOT
         key = row["branch_key"]
         old_dashboard = b'<table id="summary-table"></table></body></html>'
         self.fake.objects[f"{root}/index.html"] = old_dashboard
         self.fake.objects[f"{root}/branches/{key}/index.html"] = b'<table id="history-table"></table></body></html>'
-        self.fake.objects[f"{root}/manifests/runs/{row['run_key']}.json"] = summary.read_bytes()
+        self.fake.objects[f"{root}/manifests/runs/{row['run_key']}.json"] = json.dumps(row).encode()
         first = self.publish("upgrade", "101")
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertIn(b"91.00% (#100)", self.fake.object(f"{root}/index.html"))
@@ -377,9 +382,8 @@ cat "$COVERAGE_BASE_FILE" "$COVERAGE_CURRENT_FILE" >> "$COVERAGE_DIFF_DIR/index.
         self.assertEqual(self.publish("first", "100").returncode, 0)
         # Simulate a failure after writing the branch but before updating the dashboard.
         self.fake.objects[f"{root}/index.html"] = b'<table id="summary-table"></table></body></html>'
-        old = T.publish_run(self.base, "legacy", pipeline_id="99")
-        summary = next((old / "public").glob("branches/*/*/coverage-summary.json"))
-        self.fake.objects[f"{root}/manifests/runs/99-{T.SHORT_SHA}.json"] = summary.read_bytes()
+        row = T.legacy_manifest("99")
+        self.fake.objects[f"{root}/manifests/runs/99-{T.SHORT_SHA}.json"] = json.dumps(row).encode()
         result = self.publish("retry", "101", COVERAGE_BRANCH="master")
         self.assertEqual(result.returncode, 0, result.stderr)
         entries = T.embedded_data(self.fake.object(f"{root}/index.html").decode())["branches"]

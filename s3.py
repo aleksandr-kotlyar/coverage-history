@@ -26,11 +26,6 @@ def branch_key(raw_branch: str) -> str:
     return f"{slugify(raw_branch)}-{digest}"
 
 
-def write_json(path: Path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=True, indent=2) + "\n", encoding="utf-8")
-
-
 def read_s3_context() -> dict:
     context = {
         "project": os.environ.get("COVERAGE_PROJECT") or os.environ.get("CI_PROJECT_NAME", ""),
@@ -184,29 +179,16 @@ def pipeline_base_url(pipeline_id: str) -> str:
     return match.group(1) if match else ""
 
 
-def run_record(context: dict, ci: dict, target: dict, coverage) -> dict:
-    key = branch_key(ci["branch"])
-    run_key = f"{ci['pipeline_id']}-{ci['short']}"
-    run_root = f"{context['prefix']}/{context['project']}/{context['service']}/branches/{key}/{run_key}"
-    # No URLs: the metadata is published to the storage, pipeline and commit stay identifiable
-    # by their ids.
+def run_record(ci: dict, coverage) -> dict:
     return {
-        "project": context["project"],
-        "service": context["service"],
-        "name": target["name"],
-        "job_name": target.get("job_name", ""),
         "branch": ci["branch"],
-        "branch_slug": slugify(ci["branch"]),
-        "branch_key": key,
-        "run_key": run_key,
+        "branch_key": branch_key(ci["branch"]),
+        "run_key": f"{ci['pipeline_id']}-{ci['short']}",
         "pipeline_id": ci["pipeline_id"],
         "commit_sha": ci["commit"],
         "commit_short_sha": ci["short"],
         "created_at": ci["created_at"],
         "coverage": coverage,
-        "report_path": f"{run_root}/html/index.html",
-        "summary_path": f"{run_root}/coverage-summary.json",
-        "run_page_path": f"{run_root}/index.html",
     }
 
 
@@ -230,7 +212,7 @@ def run(coverage_targets, ci):
     if coverage is None:
         fail(f"cannot read the total line coverage from {summary_file}, check the report format and line counters")
 
-    record = run_record(context, ci, target, coverage)
+    record = run_record(ci, coverage)
     key = record["branch_key"]
     run_key = record["run_key"]
     root = f"{context['prefix']}/{context['project']}/{context['service']}"
@@ -253,14 +235,13 @@ def run(coverage_targets, ci):
         latest_rows = [row for row in latest_rows if row["branch"] != branch]
     previous = [row for row in previous if row["run_key"] != run_key]
 
-    # Each run has its own report, summary and optional comparisons.
-    run_dir = public / "branches" / key / run_key
-    shutil.rmtree(run_dir, ignore_errors=True)
-    run_dir.mkdir(parents=True)
+    # Only HTML reports and comparisons need a run directory. Clear stale files on retries.
+    run_path = f"branches/{key}/{run_key}"
+    run_dir = public / run_path
+    if run_dir.exists():
+        shutil.rmtree(run_dir)
     current_file = diff_reports.input_file(target)
-    if not diff_reports.publish_html(target, html_dir, current_file, run_dir / "html"):
-        record["report_path"] = None
-        record["has_report"] = False
+    record["has_report"] = diff_reports.publish_html(target, html_dir, current_file, run_dir / "html")
 
     if current_file:
         state.mkdir(parents=True, exist_ok=True)
@@ -284,9 +265,6 @@ def run(coverage_targets, ci):
         return result.returncode == 0 and path.is_file()
 
     diff_reports.publish(target, record, previous + latest_rows, ci, run_dir, current_file, restore)
-    render.theme_reports(run_dir)
-    write_json(run_dir / "coverage-summary.json", record)
-    (run_dir / "index.html").write_text(render.s3_run(target["name"], record), encoding="utf-8")
     pipeline_base = pipeline_base_url(ci["pipeline_id"])
     branch_history = history.annotate_history([*previous, index_record(record)])
     newest = branch_history[0]
@@ -317,7 +295,10 @@ def run(coverage_targets, ci):
 
     # Upload plan for scripts/publish_s3.sh, one "<local path> <storage key>" per line.
     # Upload reports before any index can link to them.
-    paths = [f"branches/{key}/{run_key}/", *branch_pages, "index.html"]
+    paths = [*branch_pages, "index.html"]
+    if run_dir.is_dir():
+        render.theme_reports(run_dir)
+        paths.insert(0, f"{run_path}/")
     plan = [(path, f"{root}/{path}") for path in paths]
     if update_latest:
         plan.append((f"branches/{key}/latest/", f"{root}/branches/{key}/latest/"))
@@ -329,9 +310,8 @@ def run(coverage_targets, ci):
         print(f"Coverage publish: latest/ not updated, newer run already published: {newest['run_key']}")
     for local, remote in plan:
         print(f"Coverage publish: {public}/{local} -> {remote}")
-    print(f"Coverage report page:  {record['run_page_path']}")
-    if record["report_path"]:
-        print(f"Coverage HTML report:  {record['report_path']}")
+    if record["has_report"]:
+        print(f"Coverage HTML report:  {root}/{run_path}/html/index.html")
     print(f"Coverage branch page:  {root}/branches/{key}/index.html")
     if update_latest:
         print(f"Coverage latest page:  {root}/branches/{key}/latest/index.html")

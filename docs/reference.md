@@ -166,8 +166,6 @@ The following paths are relative to `<prefix>/<project>/<service>/`.
 index.html                                      latest result per branch
 branches/<branch-key>/index.html                branch history
 branches/<branch-key>/latest/index.html         redirect to the latest report
-branches/<branch-key>/<run-key>/index.html      run summary
-branches/<branch-key>/<run-key>/coverage-summary.json
 branches/<branch-key>/<run-key>/html/           full HTML report
 branches/<branch-key>/<run-key>/diff/<base-pipeline-id>/
 inputs/<run-key>                                raw input for comparisons
@@ -182,6 +180,10 @@ metadata includes a newer pipeline.
 The service and branch dashboards embed their history as JSON in
 `<script type="application/json" id="coverage-data">`. A normal publish reads
 just these two pages, plus up to two raw inputs for detailed comparisons.
+Only HTML reports and diffs create objects under the run key. For a run
+without a full report, the percentage is plain text. If that run is the
+newest, `latest/` redirects to the branch history.
+
 Readers can see the pipeline links built from `CI_PIPELINE_URL` and the
 embedded metadata, including full commit IDs. Keep raw inputs private.
 
@@ -192,9 +194,10 @@ New jobs neither write manifests nor delete objects. If the service page
 is missing, the publisher looks for branch pages to rebuild it. A missing
 history for a known branch or unreadable data stops publication.
 
-Keep both levels of index pages for the life of the service. Expiring a
-report does not remove its link from embedded history. After an interrupted
-upload, rerun the publishing job to finish updating the pages and redirect.
+Manage retention outside Coverage History. Keep both levels of index pages
+for the life of the service. Expiring a report does not remove its link
+from embedded history. After an interrupted upload, rerun the publishing
+job to finish updating the pages and redirect.
 
 HTTPS is the default. The s3cfg file supports `use_https` and
 `bucket_location`. Set `COVERAGE_S3_REGION` to override the signing region.
